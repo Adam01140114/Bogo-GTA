@@ -1,7 +1,10 @@
-# Squirrel Heist
+# Bogo GTA: Squirrel Heist
 
-A third-person heist game with the Squirrel Commando crew, built with three.js in a single `index.html`.
-Play solo with an AI partner, as a duo online (two computers or phones), or as a duo on one screen.
+An open-world crime game with the Squirrel Commando crew, built with three.js (no build step). Rob the Acorn
+Bank, then lose the cops across a 2 km world of town, suburbs, farms, docks, a beach and a golden suspension
+bridge. Play solo with an AI partner, as a duo online (two computers or phones), or as a duo on one screen.
+
+Play it in the browser: https://adam01140114.github.io/Bogo-GTA/ (solo and split screen; online needs the server).
 
 ## Mission 1: The Acorn Bank Job
 
@@ -13,8 +16,9 @@ Play solo with an AI partner, as a duo online (two computers or phones), or as a
    are on their way.
 5. **Crack the vault:** hold the act button at the vault door. Two of you crack it twice as fast.
 6. **Grab the cash:** four bags of $25,000. Walk over a bag to pick it up.
-7. **Get back in the car and lose the cops:** police cars chase you and cops get out shooting. The
-   police only know where you are while they can see you; stay out of their sight for 12 seconds.
+7. **Get back in the car and lose the cops:** the robbery is 3 stars. Police cars chase, PIT and cut you
+   off, a helicopter joins in, and cops get out shooting if you stop. Get out of the search circle on the
+   radar and stay out of sight until the stars go (see *Wanted level* below).
 8. **Drive home and stash the cash** in the safe in your bedroom.
 
 Fail (the whole crew down, or the getaway car wrecked) and you retry from the last checkpoint: home,
@@ -30,6 +34,47 @@ them), or gets back up after 30 seconds.
   you sees your own view.
 - **Duo split screen:** one screen split in two. Player 1 uses the keyboard and mouse (or a
   controller), player 2 a game controller.
+
+## The world
+
+Acornville sits in the middle of a 2 km world, ringed by the Acorn Ring parkway:
+
+- **Oakridge** to the north: streets of houses, Oakridge Elementary, and Burrowdale Plaza with its shops and
+  covered parking deck.
+- **Hazel Hollow** to the west along Route 9: farms, barns and sheep, the Gulp & Go and the Rusty Acorn diner,
+  then the tunnel under **Acorn Ridge** and on to **Lake Whiskers** and back along Old Mill Road through
+  **Pinewood**, past the Old Acorn Mill and the Whisker Woods golf course.
+- The **Hazel River** to the east, 8 m down between stone quays, crossed by the **Golden Acorn Bridge** (a
+  suspension bridge with golden towers) and the red-arched **Millrace Bridge**; the Nutline railway viaduct
+  runs beside it.
+- Across the river, **Port Pinecone** (cranes, container stacks, a cargo ship, the fish market), the
+  Harbourside yards and **Acorn Beach** with its pier and lighthouse.
+
+## Vehicles
+
+- **Steal anything:** walk up to any car, van, truck, bus or motorcycle and press act. A stranger's driver bails.
+  Parked cars line the streets and fill the car parks; traffic drives the roads everywhere.
+- **Motorcycles** (scooters, sport bikes, choppers) lean into turns and carry two, one behind the other.
+  Crash one at speed and you're thrown off.
+- **Driving** is arcade-style: the getaway car does about 160 km/h and stays steady at speed; the handbrake
+  swings the tail out. Cars shove and spin each other in crashes (heavier ones win), and stop signs, lamps,
+  hydrants, bins, benches and fences break.
+- Drive into the river or the sea and the car sinks.
+
+## Wanted level
+
+- **Stars (1 to 5):** crimes the police see or hear about give stars: shooting, hurting people, stealing cars,
+  ramming or wrecking police cars, the bank job (3 stars). Your AI partner fights on its own, but what it does
+  never takes you past 3 stars.
+- **The search circle** on the radar is where the police are looking. While any cop can see you it follows you
+  (and flashes); once nobody can, it stays where they last saw you. Get out of it and stay unseen for a few
+  seconds (longer with more stars) and they give up.
+- **Police cars** see ahead of them (further with more stars) and a little behind; the radar shows their cones.
+  From 3 stars they PIT you, cut you off and box you in; from 4 they ram and set up **roadblocks**; at 5 they
+  lay **spike strips** (shredded tyres: find another ride).
+- **The helicopter** (3 stars and up) sees a wide area from above, but not into the tunnel, under the canopies
+  and the parking deck, or indoors. A car flat out on a highway can leave it behind.
+- **Swap cars** where nobody can see you and they keep looking for the old one.
 
 ## How the game runs
 
@@ -61,6 +106,11 @@ modules in `js/` that plug into it through the `HX` object; each one is optional
 - `life.js`: pedestrians on the pavements and birds.
 - `cinema.js`: cutscenes written as data (the opening, arriving at the bank, the vault, the finale) and the music,
   which changes with the mission. Tap to move a scene on; hold to skip it (online, either player skipping skips it for both).
+- `world.js`: the big world's layout: roads, junctions, areas, the river, the bridges, parking spots, the map.
+- `worldlook.js` and `regions.js`: what the big world looks like (ground, roads, water, bridges, the tunnel,
+  hills and forests; then every region), drawn with the town's kit and hidden past the fog.
+- `vehicles.js`: driving physics, crashes, breakable street props, motorcycles, traffic and parked cars, water.
+- `police.js`: the wanted level, the search circle, police tactics, the helicopter, roadblocks and spike strips.
 
 ## Controls
 
@@ -79,11 +129,15 @@ modules in `js/` that plug into it through the `HX` object; each one is optional
 
 ```
 npm install
-npm start
+node --max-http-header-size=65536 server.js
 ```
 
+(`npm start` works too; the bigger header limit helps on browsers that send large localhost cookies.)
 Then open http://localhost:7070. Players on the same Wi-Fi use the computer's address (the server
 prints it when it starts). `server.js` serves the game and runs the two-player rooms (Node, Express
 and socket.io). Solo and split screen work from any web server; online needs `server.js`.
+
+Headless tests (Mission 1 end to end, vehicles, police, online, split screen, performance, screenshots of
+the world) live in `tools/`: see `HANDOFF.md`.
 
 The fighters' models, guns, particles and sounds come from Squirrel Commando.
