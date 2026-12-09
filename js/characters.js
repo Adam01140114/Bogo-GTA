@@ -45,6 +45,19 @@ EX.sad = EX.worried; EX.scared = EX.worried; EX.shocked = EX.surprised; EX.mad =
 
 // scratch objects (no allocations while running)
 let V1, V2, V3a, Q1, M4, RC;
+const SK = Array.from({ length: 40 }, (_, i) => 's' + i);   // keys for the tail segments
+
+// Add an offset on top of whatever pose the core (or a cutscene) wrote this frame. If nobody wrote the
+// value since we last did (a cutscene that poses only some parts, a frozen world, a page that calls
+// animate twice), build on the same base again instead of on our own last result: a plain += there
+// piles up frame after frame (that was the tail spinning round and round during the couch scene).
+function addOn(st, key, obj, prop, v){
+  let w = st.wr[key];
+  if (!w) w = st.wr[key] = { out: NaN, base: 0 };
+  const cur = obj[prop];
+  const base = cur === w.out ? w.base : cur;
+  w.base = base; w.out = base + v; obj[prop] = w.out;
+}
 
 // ---------------------------------------------------------------- building the face
 function eyeParts(head){
@@ -129,7 +142,9 @@ function decorate(m, info){
     hy: 0, hp: 0, tilt: 0, wroteHY: 0, extHY: 0,
     sq: 0, sqv: 0, air: false, airT: 0, lastSpd: 0, acc: 0, lastGY: m.group.rotation.y, turn: 0,
     idleT: 0, fid: null, fidT: 0, fidDur: 0, fidCd: rnd(1, 3), flick: 0, flickV: 0, shootT: 0,
-    nod: 0, nodT: rnd(0, 3), peek: 0, far: false, camD: 0, p: null, n: null, zs: null, zPh: 0, earPerk: 0, headBase: m.head.position.clone()
+    nod: 0, nodT: rnd(0, 3), peek: 0, far: false, camD: 0, p: null, n: null, zs: null, zPh: 0, earPerk: 0, headBase: m.head.position.clone(),
+    wr: {},
+    size: role === 'teller' ? 1.12 : 1   // the bank's teller is a big panda: easy to read over the counter
   };
   try {
     st.eyes = makeEyes(m);
@@ -227,6 +242,11 @@ function animate(m, a, S){
   const dt = (S && S.dt) || 1 / 60, K = st.K;
   st.t += dt; const t = st.t;
   st.exprT -= dt; st.talkT -= dt; st.celebT -= dt; st.alertT -= dt; st.glanceT -= dt; st.glanceCd -= dt; st.shootT -= dt; st.fidCd -= dt;
+  if (st.size !== 1) {
+    const gs = m.group.scale, w = st.wr.gs || (st.wr.gs = { out: NaN, base: 1 });
+    const base = gs.x === w.out ? w.base : gs.x;
+    w.base = base; w.out = base * st.size; gs.setScalar(w.out);
+  }
   if (st.far) return;   // too far away to see a face: the core's pose is plenty
   const head = m.head, body = m.body;
   const spd = (S && S.spd) || 0, air = !!(S && S.air), run = clamp(spd / 7, 0, 1);
@@ -341,7 +361,8 @@ function animate(m, a, S){
   else if (fid === 'scratch') { fz = 0.2 * fe; fx = Math.sin(fT * 16) * 0.04 * fe; }
   const lr = K.look * (st.tgtKind === 2 ? 2.2 : 1);
   st.hy = damp(st.hy, ty * lookW + fy, lr, dt);
-  st.hp = damp(st.hp, (tp - head.rotation.x) * lookW, lr, dt);
+  const hx0 = head.rotation.x === (st.wr.hx && st.wr.hx.out) ? st.wr.hx.base : head.rotation.x;
+  st.hp = damp(st.hp, (tp - hx0) * lookW, lr, dt);
   st.tilt = damp(st.tilt, fz + (name === 'worried' ? 0.08 * Math.sin(t * 1.3) : 0), 6, dt);
   // something else (the core's couch scene, a cutscene) may set the head's yaw: build on what it set
   const hy0 = head.rotation.y;
@@ -366,7 +387,7 @@ function animate(m, a, S){
     nod += -Math.pow(0.5 + 0.5 * Math.cos(beat * Math.PI * 2), 2) * (st.idleT > 0.5 ? 0.16 : 0.07) * (fid === 'groove' ? 1.6 : 1);
     head.position.z = st.headBase.z - Math.max(0, Math.sin(beat * Math.PI * 2)) * 0.03;
   }
-  head.rotation.x += st.hp + nod + fx - st.flinch * 0.28 + (dead ? 0.3 : 0);
+  addOn(st, 'hx', head.rotation, 'x', st.hp + nod + fx - st.flinch * 0.28 + (dead ? 0.3 : 0));
 
   // ---- body: breathing, squash, lean, sway, hops
   const bf = K.brF * (sleep ? 0.45 : 1) * (1 + Math.min(st.lastSpd, 8) * 0.06);
@@ -383,10 +404,10 @@ function animate(m, a, S){
   if (st.celebT > 0) sway += Math.sin(t * 5) * 0.12 * Math.min(1, st.celebT);
   if (st.role === 'teller' && HX.G.alarm && !dead) sway += Math.sin(t * 31) * 0.012;
   if (sleep) sway += Math.sin(t * 0.4) * 0.03;
-  body.position.y += hop + (sleep ? -0.03 : 0);
-  body.rotation.x += clamp(-st.acc * 0.012, -0.16, 0.16) * (K.heavy ? 0.6 : 1) - st.flinch * 0.08;
+  addOn(st, 'by', body.position, 'y', hop + (sleep ? -0.03 : 0));
+  addOn(st, 'bx', body.rotation, 'x', clamp(-st.acc * 0.012, -0.16, 0.16) * (K.heavy ? 0.6 : 1) - st.flinch * 0.08);
   body.rotation.z = clamp(st.turn * 0.05, -0.16, 0.16) * Math.max(run, 0.15) + sway;
-  if (fid === 'tap' && m.feet && m.feet[1]) m.feet[1].position.y += Math.max(0, Math.sin(fT * 13)) * 0.07 * fe;
+  if (m.feet && m.feet[1]) addOn(st, 'ft', m.feet[1].position, 'y', fid === 'tap' ? Math.max(0, Math.sin(fT * 13)) * 0.07 * fe : 0);
 
   // ---- ears: random twitches, back when angry or worried, up when surprised, flop when running
   let back = 0;
@@ -414,26 +435,26 @@ function animate(m, a, S){
   let ry = 0, rz = 0, rx = 0;
   if (st.kind === 'squirrel') {
     rz = st.flick * 0.12; rx = Math.sin(t * 1.3) * 0.06 - st.flick * 0.05;
-    for (let i = 0; i < segs.length; i++) { const s = segs[i], tt = s.userData.t; s.position.x += Math.sin(t * 3.1 - i * 0.5) * 0.05 * tt + st.flick * 0.04 * tt * tt; }
+    for (let i = 0; i < segs.length; i++) { const s = segs[i], tt = s.userData.t; addOn(st, SK[i], s.position, 'x', Math.sin(t * 3.1 - i * 0.5) * 0.05 * tt + st.flick * 0.04 * tt * tt); }
   } else if (st.kind === 'shepherd' || st.kind === 'jack') {
     const happy = name === 'happy' || fid === 'wag' || fid === 'hop' || st.celebT > 0 || (st.role === 'crew' && st.glanceT > 0);
     const amt = happy ? 1 : (st.kind === 'jack' && !sleep ? 0.35 : 0);
     const f = st.kind === 'jack' ? 19 : 15;
     st.wagA = damp(st.wagA || 0, amt, 5, dt);
     ry = Math.sin(t * f) * 0.45 * st.wagA;
-    if (st.kind === 'shepherd') for (let i = 0; i < segs.length; i++) { const s = segs[i], tt = s.userData.t; s.position.x += Math.sin(t * f - i * 0.6) * 0.09 * tt * st.wagA; }
+    if (st.kind === 'shepherd') for (let i = 0; i < segs.length; i++) { const s = segs[i], tt = s.userData.t; addOn(st, SK[i], s.position, 'x', Math.sin(t * f - i * 0.6) * 0.09 * tt * st.wagA); }
     if (name === 'worried' || name === 'pain') rx = 0.5;   // tail down
   } else if (st.kind === 'cat') {
     ry = Math.sin(t * 0.85) * 0.3 * (fid === 'swish' ? 1.8 : 1);
-    for (let i = 0; i < segs.length; i++) { const s = segs[i], tt = s.userData.t; s.position.x += Math.sin(t * 1.7 - i * 0.4) * 0.12 * tt * tt; }
+    for (let i = 0; i < segs.length; i++) { const s = segs[i], tt = s.userData.t; addOn(st, SK[i], s.position, 'x', Math.sin(t * 1.7 - i * 0.4) * 0.12 * tt * tt); }
     if (name === 'angry' || name === 'surprised') rx = -0.25;   // bristling up
   } else if (st.kind === 'duck') {
     ry = Math.sin(t * (112 / 60) * Math.PI * 2) * 0.25;
   } else if (st.kind === 'bear' || st.kind === 'panda') {
     ry = Math.sin(t * 1.1) * 0.15;
   }
-  if (st.celebT > 0) ry += Math.sin(t * 16) * 0.35;
-  if (m.tail) { m.tail.rotation.y = ry; m.tail.rotation.z = rz; m.tail.rotation.x += rx; }
+  if (st.celebT > 0) ry += Math.sin(t * 10) * 0.3 * Math.min(1, st.celebT);
+  if (m.tail) { m.tail.rotation.y = ry; m.tail.rotation.z = rz; addOn(st, 'tx', m.tail.rotation, 'x', rx); }
 }
 
 // ---------------------------------------------------------------- the published API

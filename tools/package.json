@@ -1,0 +1,6 @@
+{
+  "name": "squirrel-heist-tools",
+  "private": true,
+  "description": "Headless test helpers (run `npm install` in this folder; needs Google Chrome installed). See HANDOFF.md.",
+  "dependencies": { "puppeteer-core": "22.15.0" }
+}

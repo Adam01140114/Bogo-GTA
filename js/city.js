@@ -15,7 +15,7 @@
 let HX = null, THREE = null;
 const PI = Math.PI, HP = Math.PI / 2;
 const S = { t: 0, built: false, low: false, mute: false, uNight: { value: 0 }, uTime: { value: 0 }, chunks: new Map(),
-  halos: [], pools: [], tl: [], tlMesh: null, tlOn: null, haloPts: null, poolMesh: null, warned: 0, decoN: 0, mats: [] };
+  halos: [], pools: [], tl: [], light: {}, wmode: false, wchunks: new Map(), roadHit: null, cityMeshes: [], props: 0, tlMesh: null, tlOn: null, haloPts: null, poolMesh: null, warned: 0, decoN: 0, mats: [] };
 let ROADS = [-120, -60, 0, 60, 120], RH = 7, BLOCKS = [-90, -30, 30, 90];
 let rr = (a, b) => a + Math.random() * (b - a), rnd = Math.random, rpick = (a) => a[Math.floor(rnd() * a.length)];
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -51,11 +51,14 @@ function shade(hex, k){ const f = (v) => clamp(Math.round(v * k), 0, 255); retur
 // ---------------------------------------------------------------- merged geometry
 function FA(n){ return { a: new Float32Array(n), n: 0 }; }
 function need(f, k){ if (f.n + k > f.a.length) { const b = new (f.a.constructor)(Math.max(f.a.length * 2, f.n + k)); b.set(f.a); f.a = b; } }
+// the city merges per 60 m cell; the world (js/world.js builds through the kit, S.wmode) per WC m cell
+const WC = 150, WO = 1500;
 function chunkFor(x, z, mat, ns){
-  const cx = clamp(Math.floor((x + 120) / 60), -1, 4), cz = clamp(Math.floor((z + 120) / 60), -1, 4);
-  const key = mat * 1000 + ns * 100 + (cx + 1) * 10 + (cz + 1);
-  let ch = S.chunks.get(key);
-  if (!ch) { ch = { mat, ns, p: FA(6144), nm: FA(6144), uv: FA(4096), c: FA(6144), g: FA(8192), w: FA(4096), ix: { a: new Uint32Array(9216), n: 0 }, vc: 0 }; S.chunks.set(key, ch); }
+  let cx, cz, key, map;
+  if (S.wmode) { cx = Math.floor((x + WO) / WC); cz = Math.floor((z + WO) / WC); key = mat * 1e6 + ns * 1e5 + cx * 100 + cz; map = S.wchunks; }
+  else { cx = clamp(Math.floor((x + 120) / 60), -1, 4); cz = clamp(Math.floor((z + 120) / 60), -1, 4); key = mat * 1000 + ns * 100 + (cx + 1) * 10 + (cz + 1); map = S.chunks; }
+  let ch = map.get(key);
+  if (!ch) { ch = { mat, ns, cx, cz, p: FA(6144), nm: FA(6144), uv: FA(4096), c: FA(6144), g: FA(8192), w: FA(4096), ix: { a: new Uint32Array(9216), n: 0 }, vc: 0 }; map.set(key, ch); }
   return ch;
 }
 const T = {};
@@ -201,8 +204,14 @@ function tiles(f, a0, a1, b0, b1, c, cr, hex, ts, o, j){
 function deco(fn){ const m = S.mute; if (S.low && (S.decoN++ & 1)) S.mute = true; try { fn(); } finally { S.mute = m; } }
 
 // ---------------------------------------------------------------- colliders, lights, spots
-function onRoad(x0, x1, z0, z1){ for (const r of ROADS) { if (x1 > r - RH && x0 < r + RH) return true; if (z1 > r - RH && z0 < r + RH) return true; } return false; }
+// (the city's streets only: they run out to the ring road, the world's own roads are checked by S.roadHit)
+function onRoad(x0, x1, z0, z1){
+  if (S.wmode) return S.roadHit ? S.roadHit(x0, x1, z0, z1) : false;
+  for (const r of ROADS) { if (x1 > r - RH && x0 < r + RH && z1 > -215 && z0 < 215) return true; if (z1 > r - RH && z0 < r + RH && x1 > -215 && x0 < 215) return true; }
+  return false;
+}
 function addWorld(x0, x1, z0, z1, h, y0){
+  if (S.noCol) return;
   if (onRoad(x0, x1, z0, z1)) { if (S.warned++ < 8) console.warn('HeistCity: skipped a collider on a road', x0.toFixed(1), x1.toFixed(1), z0.toFixed(1), z1.toFixed(1)); return; }
   HX.addBox(x0, x1, z0, z1, h, y0 || 0);
 }
@@ -212,10 +221,11 @@ function col(x0, x1, z0, z1, h, y0){
   for (const c of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) { wpt(c[0], 0, c[1]); ax = Math.min(ax, _v.x); bx2 = Math.max(bx2, _v.x); az = Math.min(az, _v.z); bz = Math.max(bz, _v.z); }
   addWorld(ax, bx2, az, bz, h, y0);
 }
-function halo(x, y, z, hex, size){ if (S.mute) return; wpt(x, y, z); S.halos.push(_v.x, _v.y, _v.z, hex, size || 1); }
-function pool(x, z, r){ if (S.mute) return; wpt(x, 0, z); S.pools.push(_v.x, _v.z, r); }
+function halo(x, y, z, hex, size){ if (S.mute) return -1; wpt(x, y, z); S.halos.push(_v.x, _v.y, _v.z, hex, size || 1); return S.halos.length / 5 - 1; }
+function pool(x, z, r){ if (S.mute) return -1; wpt(x, 0, z); S.pools.push(_v.x, _v.z, r); return S.pools.length / 3 - 1; }
 // a spot at a local point, facing a local direction
 function spot(list, x, z, dx, dz){
+  if (S.wmode) { list = S.wspots; }
   wpt(x, 0, z); const px = _v.x, pz = _v.z; wpt(x + dx, 0, z + dz);
   list.push({ x: Math.round(px * 100) / 100, z: Math.round(pz * 100) / 100, yaw: yawOf(_v.x - px, _v.z - pz) });
 }
@@ -822,6 +832,25 @@ function warehouse(s){
   popF();
 }
 
+// ---------------------------------------------------------------- breakable street furniture
+// When the vehicles module is there (HX.props.add), lamps, signs, hydrants, bins, benches... are its props
+// (it builds, collides and breaks them); this file then only adds what they light at night. Placement
+// doesn't depend on the quality setting, so every page has the same props.
+function frameYaw(){ const e = FR.elements; return Math.atan2(e[8], e[10]); }
+function prop(kind, x, z, yaw, opts){
+  const P = HX.props; if (!P || typeof P.add !== 'function') return null;
+  wpt(x, 0, z); const px = _v.x, pz = _v.z;
+  try { const h = P.add(kind, px, pz, (yaw || 0) + frameYaw(), opts || {}); if (!h) return null; S.props++; return h; }
+  catch (e) { if (S.warned++ < 8) console.warn('HeistCity: props.add ' + kind, e); return null; }
+}
+// a broken lamp's halo and pool of light go out
+function lightOff(set, hi, pi){
+  const L = S.light[set]; if (!L) return;
+  if (hi >= 0 && L.pts) { const a = L.pts.geometry.attributes.color; a.array.fill(0, hi * 3, hi * 3 + 3); a.needsUpdate = true; }
+  if (pi >= 0 && L.pool) { const a = L.pool.geometry.attributes.position; for (let k = 0; k < 4; k++) a.array[pi * 12 + k * 3 + 1] = -60; a.needsUpdate = true; }
+}
+function onBreak(h, fn){ const was = h.onBreak; h.onBreak = function () { try { fn(); } catch (e) { /* nothing */ } if (typeof was === 'function') return was.apply(this, arguments); }; }
+
 // ---------------------------------------------------------------- props (world position, yaw = the way it faces; local -z is the front)
 const LEAF = [0x4f9a3a, 0x5fa843, 0x3f8a3a, 0x6ab04a, 0x4a9040];
 const AUTUMN = [0xd9a03a, 0xc8662e, 0xe0b84a];
@@ -843,6 +872,14 @@ function tree(x, z, s, kind, collide){
 }
 function shrub(x, z, s, hex){ shp(T.blob, x, 0.35 * s + 0.08, z, 0.6 * s, 0.5 * s, 0.6 * s, hex || rpick(LEAF), { wa: 0.02 }); }
 function lamp(x, z, yaw, style){
+  const ph = prop('lamp', x, z, yaw, { style: style || 0 });
+  if (ph) {
+    pushF(x, 0, z, yaw);
+    const hi = style === 1 ? halo(0, 3.9, 0, 0xffc070, 1) : halo(0, 6.15, -1.95, 0xffd28a, 1.4), pi = style === 1 ? pool(0, 0, 3.6) : pool(0, -1.9, 4.6);
+    popF();
+    const set = S.wmode ? 'w' : 'c'; onBreak(ph, () => lightOff(set, hi, pi));
+    return ph;
+  }
   pushF(x, 0, z, yaw);
   if (style === 1) {
     cy(0, 0, 0, 0.17, 0.55, 0x2a3530, null, 8); cy(0, 0, 0, 0.07, 3.6, 0x2a3530, null, 8);
@@ -863,6 +900,7 @@ function lamp(x, z, yaw, style){
   addWorld(x - 0.15, x + 0.15, z - 0.15, z + 0.15, 3);
 }
 function bench(x, z, yaw, cup){
+  if (prop('bench', x, z, yaw, { cup: !!cup })) { benchSpot(x, z, yaw); return; }
   pushF(x, 0, z, yaw);
   const wd = 0x9a6a42, ir = 0x2f3338;
   for (let i = 0; i < 3; i++) bb(-0.9, 0.9, 0.42, 0.47, -0.22 + i * 0.16, -0.09 + i * 0.16, wd, { uv: TX.wood });
@@ -870,17 +908,22 @@ function bench(x, z, yaw, cup){
   for (const sx of [-1, 1]) { bb(sx * 0.8 - 0.03, sx * 0.8 + 0.03, 0, 0.45, -0.22, 0.2, ir); bb(sx * 0.8 - 0.03, sx * 0.8 + 0.03, 0.45, 0.95, 0.25, 0.33, ir); bb(sx * 0.8 - 0.035, sx * 0.8 + 0.035, 0.62, 0.66, -0.2, 0.3, ir); }
   if (cup) { cy(0.4, 0.47, -0.05, 0.04, 0.12, 0xf4f0e6, null, 8); cy(0.4, 0.59, -0.05, 0.045, 0.02, 0x3a3a3a, null, 8); cy(0.4, 0.5, -0.05, 0.043, 0.05, 0xa8743a, null, 8); }
   popF();
+  benchSpot(x, z, yaw);
+}
+function benchSpot(x, z, yaw){
+  if (S.wmode) return;
   spot(SPOTS.benches, x, z, -Math.sin(yaw), -Math.cos(yaw)); SPOTS.benches[SPOTS.benches.length - 1].x = Math.round(x * 100) / 100; SPOTS.benches[SPOTS.benches.length - 1].z = Math.round(z * 100) / 100;
 }
 function hydrant(x, z, hex){
   hex = hex || 0xd8402e;
+  if (prop('hydrant', x, z, 0, { color: hex })) return;
   cy(x, 0.08, z, 0.17, 0.1, shade(hex, 0.8), null, 6); cy(x, 0.18, z, 0.13, 0.55, hex, null, 6); cy(x, 0.73, z, 0.16, 0.06, shade(hex, 0.8), null, 6);
   shp(T.hemiLo, x, 0.78, z, 0.12, 0.12, 0.12, hex); cyr(x, 0.48, z, 0.06, 0.4, shade(hex, 0.85), null, 4, 0, 0, HP);
   addWorld(x - 0.2, x + 0.2, z - 0.2, z + 0.2, 0.8);
 }
-function meter(x, z, yaw){ pushF(x, 0, z, yaw); cy(0, 0, 0, 0.04, 1.15, 0x4a4e54, null, 4); bb(-0.1, 0.1, 1.1, 1.42, -0.08, 0.08, 0x6a7078); shp(T.hemiLo, 0, 1.42, 0, 0.1, 0.08, 0.08, 0x6a7078); qd(0, 1.3, -0.085, 0.12, 0.1, 2, 0xc8e0d8); popF(); }
-function bin(x, z){ cy(x, 0.08, z, 0.26, 0.85, 0x2f5a3a, null, 8); cy(x, 0.75, z, 0.28, 0.06, 0x24442c, null, 8); shp(T.hemiLo, x, 0.93, z, 0.27, 0.12, 0.27, 0x24442c); deco(() => shp(T.blob, x + 0.1, 0.97, z, 0.08, 0.06, 0.08, 0xf4f4f4)); addWorld(x - 0.3, x + 0.3, z - 0.3, z + 0.3, 1); }
-function newsBox(x, z, yaw, hex){ pushF(x, 0, z, yaw); bb(-0.25, 0.25, 0.08, 1.0, -0.22, 0.22, hex || 0x2a6ab0); qd(0, 0.72, -0.225, 0.42, 0.22, 2, 0xffffff, { uv: CX.news }); bb(-0.27, 0.27, 1.0, 1.05, -0.24, 0.24, shade(hex || 0x2a6ab0, 0.7)); popF(); }
+function meter(x, z, yaw){ if (prop('meter', x, z, yaw)) return; pushF(x, 0, z, yaw); cy(0, 0, 0, 0.04, 1.15, 0x4a4e54, null, 4); bb(-0.1, 0.1, 1.1, 1.42, -0.08, 0.08, 0x6a7078); shp(T.hemiLo, 0, 1.42, 0, 0.1, 0.08, 0.08, 0x6a7078); qd(0, 1.3, -0.085, 0.12, 0.1, 2, 0xc8e0d8); popF(); }
+function bin(x, z){ if (prop('bin', x, z, 0)) return; cy(x, 0.08, z, 0.26, 0.85, 0x2f5a3a, null, 8); cy(x, 0.75, z, 0.28, 0.06, 0x24442c, null, 8); shp(T.hemiLo, x, 0.93, z, 0.27, 0.12, 0.27, 0x24442c); deco(() => shp(T.blob, x + 0.1, 0.97, z, 0.08, 0.06, 0.08, 0xf4f4f4)); addWorld(x - 0.3, x + 0.3, z - 0.3, z + 0.3, 1); }
+function newsBox(x, z, yaw, hex){ if (prop('newsBox', x, z, yaw, { color: hex || 0x2a6ab0 })) return; pushF(x, 0, z, yaw); bb(-0.25, 0.25, 0.08, 1.0, -0.22, 0.22, hex || 0x2a6ab0); qd(0, 0.72, -0.225, 0.42, 0.22, 2, 0xffffff, { uv: CX.news }); bb(-0.27, 0.27, 1.0, 1.05, -0.24, 0.24, shade(hex || 0x2a6ab0, 0.7)); popF(); }
 function utilBox(x, z, yaw){ pushF(x, 0, z, yaw); bb(-0.35, 0.35, 0.08, 1.25, -0.2, 0.2, 0x7a8a80); bb(-0.38, 0.38, 1.25, 1.3, -0.23, 0.23, 0x6a7a70); deco(() => qd(0.05, 0.85, -0.205, 0.22, 0.3, 2, 0xffffff, { uv: rpick([CX.missing, CX.concert, CX.lost]) })); popF(); addWorld(x - 0.38, x + 0.38, z - 0.38, z + 0.38, 1.3); }
 function planter(x, z, w, d, flowers){
   bb(x - w / 2, x + w / 2, 0.08, 0.55, z - d / 2, z + d / 2, 0xb8b0a2, { uv: TX.stone });
@@ -889,8 +932,8 @@ function planter(x, z, w, d, flowers){
   for (let i = 0; i < n; i++) { const px = x + rr(-w / 2 + 0.3, w / 2 - 0.3), pz = z + rr(-d / 2 + 0.3, d / 2 - 0.3); if (flowers && rnd() < 0.6) shp(T.blob, px, 0.7, pz, 0.14, 0.14, 0.14, rpick([0xe85a5a, 0xf2d23a, 0xf4f4f4, 0xe88ab0, 0xa85ad8]), { wa: 0.02 }); else shp(T.blob, px, 0.8, pz, 0.38, 0.32, 0.38, rpick(LEAF), { wa: 0.02 }); }
   addWorld(x - w / 2, x + w / 2, z - d / 2, z + d / 2, 0.6);
 }
-function cone(x, z){ bb(x - 0.2, x + 0.2, 0.06, 0.1, z - 0.2, z + 0.2, 0x2a2a2a); shp(T.cone, x, 0.45, z, 0.16, 0.7, 0.16, 0xf06a1a); cy(x, 0.42, z, 0.115, 0.1, 0xf4f4f4, null, 8); }
-function barrier(x, z, yaw){ pushF(x, 0, z, yaw); for (const sx of [-1, 1]) { box(sx * 0.7, 0.5, 0.18, 0.06, 1.0, 0.06, 0xd8d8d8, null, 0, 0.25); box(sx * 0.7, 0.5, -0.18, 0.06, 1.0, 0.06, 0xd8d8d8, null, 0, -0.25); } bb(-0.9, 0.9, 0.72, 0.98, -0.05, 0.05, 0xffffff, { uv: TX.stripes }); bb(-0.15, 0.15, 0.98, 1.1, -0.06, 0.06, 0xf2a21a, { glow: 0xffa030, gi: 1, th: 0.3 }); popF(); }
+function cone(x, z){ if (prop('cone', x, z, 0)) return; bb(x - 0.2, x + 0.2, 0.06, 0.1, z - 0.2, z + 0.2, 0x2a2a2a); shp(T.cone, x, 0.45, z, 0.16, 0.7, 0.16, 0xf06a1a); cy(x, 0.42, z, 0.115, 0.1, 0xf4f4f4, null, 8); }
+function barrier(x, z, yaw){ if (prop('barrier', x, z, yaw)) return; pushF(x, 0, z, yaw); for (const sx of [-1, 1]) { box(sx * 0.7, 0.5, 0.18, 0.06, 1.0, 0.06, 0xd8d8d8, null, 0, 0.25); box(sx * 0.7, 0.5, -0.18, 0.06, 1.0, 0.06, 0xd8d8d8, null, 0, -0.25); } bb(-0.9, 0.9, 0.72, 0.98, -0.05, 0.05, 0xffffff, { uv: TX.stripes }); bb(-0.15, 0.15, 0.98, 1.1, -0.06, 0.06, 0xf2a21a, { glow: 0xffa030, gi: 1, th: 0.3 }); popF(); }
 function bikeRack(x, z, yaw, bikes){
   pushF(x, 0, z, yaw);
   for (let i = 0; i < 3; i++) { const bxp = -0.8 + i * 0.8; shp(T.torus, bxp, 0.08, 0, 0.4, 0.8, 0.4, 0x5a6068, null, 0, 0, 0); }
@@ -898,6 +941,7 @@ function bikeRack(x, z, yaw, bikes){
   popF();
 }
 function busStop(x, z, yaw){
+  if (prop('busStop', x, z, yaw)) { if (!S.wmode) spot(SPOTS.benches, x, z, -Math.sin(yaw), -Math.cos(yaw)); return; }
   pushF(x, 0, z, yaw);
   for (const sx of [-1.4, 1.4]) bb(sx - 0.04, sx + 0.04, 0.08, 2.5, 0.5, 0.58, 0x3a3f46);
   bb(-1.6, 1.6, 2.5, 2.62, -0.6, 0.7, 0x3a3f46);
@@ -955,6 +999,7 @@ function truck(x, z, yaw, label, hex){
 
 
 // ---------------------------------------------------------------- street furniture at crossings
+const XNAMES = ['Frost Rd', 'Burrow Blvd', 'Acorn Ave', 'Hazel St', 'Meadow Rd'], ZNAMES = ['Bramble Rd', 'Whisker St', 'Nutmeg St', 'Chestnut Ave', 'Harbor Rd'];
 const XN = ['Frost Rd', 'Burrow Blvd', 'Acorn Ave', 'Hazel St', 'Meadow Rd'];
 function signalPole(px, pz, armDir, faceDir, i, j, axis, names){
   const armYaw = yawOf(armDir[0], armDir[1]);
@@ -980,7 +1025,7 @@ function signalPole(px, pz, armDir, faceDir, i, j, axis, names){
   popF();
   addWorld(px - 0.2, px + 0.2, pz - 0.2, pz + 0.2, 3);
 }
-function stopSign(x, z, yaw){ pushF(x, 0, z, yaw); cy(0, 0, 0, 0.04, 2.5, 0x8a8e94, null, 6); cyr(0, 2.4, 0.02, 0.4, 0.04, 0xc8241a, null, 8, 0, HP, 0); qd(0, 2.4, -0.005, 0.54, 0.54, 2, 0xffffff, { uv: CX.stop }); popF(); }
+function stopSign(x, z, yaw){ if (prop('stopSign', x, z, yaw)) return true; pushF(x, 0, z, yaw); cy(0, 0, 0, 0.04, 2.5, 0x8a8e94, null, 6); cyr(0, 2.4, 0.02, 0.4, 0.04, 0xc8241a, null, 8, 0, HP, 0); qd(0, 2.4, -0.005, 0.54, 0.54, 2, 0xffffff, { uv: CX.stop }); popF(); }
 
 // ---------------------------------------------------------------- districts
 const DIST = {};
@@ -997,7 +1042,7 @@ const WALK = { industrial: 0xb2ada2, construction: 0xb5b0a6, residential: 0xcbc5
 // ---------------------------------------------------------------- streets
 function streets(){
   // the ground
-  tiles(4, -210, 210, -210, 210, 0, TX.grass, 0x76a24e, 30, { ns: 1 }, 0.05);
+  tiles(4, -150, 150, -150, 150, 0, TX.grass, 0x76a24e, 30, { ns: 1 }, 0.05);
   const ext = 141, segs = [];
   let prev = -ext;
   for (const r of ROADS) { segs.push([prev, r - RH]); prev = r + RH; } segs.push([prev, ext]);
@@ -1020,12 +1065,6 @@ function streets(){
   }
   // crossings: zebras, stop lines, arrows, drains, lights or stop signs, street names
   for (let i = 0; i < ROADS.length; i++) for (let j = 0; j < ROADS.length; j++) crossing(i, j);
-  // road ends: closed for the festival
-  for (const r of ROADS) for (const s of [-1, 1]) {
-    for (const [x, z, yaw] of [[r, s * 137, s > 0 ? 0 : PI], [s * 137, r, s > 0 ? -HP : HP]]) {
-      pushF(x, 0, z, yaw); for (const a of [-4.5, -1.5, 1.5, 4.5]) { pushF(a, 0, 0, 0); barrier(0, 0, 0); popF(); } bb(-1.2, 1.2, 1.15, 1.75, -0.05, 0.05, 0xffffff, { uv: CX.closed }); popF();
-    }
-  }
 }
 function crossing(i, j){
   const cx = ROADS[i], cz = ROADS[j];
@@ -1061,8 +1100,9 @@ function crossing(i, j){
       if (Math.abs(x) > 131 || Math.abs(z) > 131 || reserved(x, z, 0.5)) continue;
       // the sign faces the traffic about to cross: on a corner, the lane that ends there
       const yaw = (sx === -1 && sz === 1) ? HP : (sx === 1 && sz === -1) ? -HP : (sx === -1 && sz === -1) ? 0 : PI;
-      stopSign(x, z, yaw);
-      if (sx === sz) { pushF(x, 0, z, 0); cy(0, 2.5, 0, 0.04, 0.9, 0x8a8e94, null, 6); for (let n = 0; n < 2; n++) { pushF(0, 0, 0, n ? HP : 0); bb(-0.03, 0.03, 3.05, 3.35, -0.9, 0.9, 0x1f6a3a); qd(0.035, 3.2, 0, 1.75, 0.28, 1, 0xffffff, { uv: n ? CX.streetX[j] : CX.streetZ[i] }); qd(-0.035, 3.2, 0, 1.75, 0.28, 3, 0xffffff, { uv: n ? CX.streetX[j] : CX.streetZ[i] }); popF(); } popF(); }
+      const asProp = stopSign(x, z, yaw);
+      if (asProp) { if (sx === sz) prop('streetSign', x - sx * 0.7, z, 0, { names: [ZNAMES[i], XNAMES[j]] }); }
+      else if (sx === sz) { pushF(x, 0, z, 0); cy(0, 2.5, 0, 0.04, 0.9, 0x8a8e94, null, 6); for (let n = 0; n < 2; n++) { pushF(0, 0, 0, n ? HP : 0); bb(-0.03, 0.03, 3.05, 3.35, -0.9, 0.9, 0x1f6a3a); qd(0.035, 3.2, 0, 1.75, 0.28, 1, 0xffffff, { uv: n ? CX.streetX[j] : CX.streetZ[i] }); qd(-0.035, 3.2, 0, 1.75, 0.28, 3, 0xffffff, { uv: n ? CX.streetX[j] : CX.streetZ[i] }); popF(); } popF(); }
     }
   }
 }
@@ -1310,6 +1350,7 @@ function fence(x0, z0, x1, z1, hex, gaps){
   if (a1 > s) pieces.push([s, a1]);
   for (const [p, q] of pieces) {
     const m = (p + q) / 2, L = q - p;
+    if (prop('fence', alongX ? m : c, alongX ? c : m, alongX ? 0 : HP, { len: L, color: hex })) continue;
     pushF(alongX ? m : c, 0, alongX ? c : m, alongX ? 0 : HP);
     bb(-L / 2, L / 2, 0.3, 0.38, -0.03, 0.03, hex); bb(-L / 2, L / 2, 0.75, 0.83, -0.03, 0.03, hex);
     if (!S.low) deco(() => { for (let t = -L / 2 + 0.1; t < L / 2; t += 0.2) { bb(t - 0.045, t + 0.045, 0.08, 0.95, 0.03, 0.07, hex, { nb: 1 }); box(t, 0.95, 0.05, 0.064, 0.064, 0.04, hex, null, 0, 0, PI / 4); } });
@@ -1330,7 +1371,7 @@ function residential(bx, bz){      // (-90,30): six little houses and their gard
     const hx = cx;
     tiles(4, hx - 0.6, hx + 0.6, Math.min(edge, fz), Math.max(edge, fz), 0.086, TX.paver, 0xc8bca8, 1.2, { ns: 1 });
     fence(cx - 6.65, edge - sgn * 0.3, cx + 6.65, edge - sgn * 0.3, rpick([0xf8f6f0, 0xf8f6f0, 0xe8e0d0]), [[hx - 0.8, hx + 0.8]]);
-    deco(() => { pushF(hx + 1.3, 0, edge - sgn * 0.75, side === 'S' ? PI : 0); cy(0, 0.08, 0, 0.05, 1.0, 0x6a4a2a, null, 6); bb(-0.2, 0.2, 1.0, 1.3, -0.28, 0.28, rpick([0x2a5a9a, 0xc8402e, 0x3a6a4a])); shp(T.hemi, 0, 1.3, 0, 0.2, 0.15, 0.28, 0x2a5a9a, null, 0, 0, 0); popF(); });
+    if (!prop('mailbox', hx + 1.3, edge - sgn * 0.75, side === 'S' ? PI : 0, { color: 0x2a5a9a })) deco(() => { pushF(hx + 1.3, 0, edge - sgn * 0.75, side === 'S' ? PI : 0); cy(0, 0.08, 0, 0.05, 1.0, 0x6a4a2a, null, 6); bb(-0.2, 0.2, 1.0, 1.3, -0.28, 0.28, rpick([0x2a5a9a, 0xc8402e, 0x3a6a4a])); shp(T.hemi, 0, 1.3, 0, 0.2, 0.15, 0.28, 0x2a5a9a, null, 0, 0, 0); popF(); });
     // flower beds and shrubs along the fence
     deco(() => { for (let k = 0; k < 7; k++) { const fx = cx + rr(-6, 6); if (Math.abs(fx - hx) < 1.2) continue; shp(T.blob, fx, 0.3, edge - sgn * rr(0.8, 1.4), 0.25, 0.22, 0.25, rpick([0xe85a5a, 0xf2d23a, 0xf4f4f4, 0xe88ab0, 0x4f9a3a]), { wa: 0.02 }); } });
     // the garden: something different in each
@@ -1480,39 +1521,65 @@ function construction(bx, bz){     // (-90,-30): Beaver Tower, going up
   // cones and barriers by the gate
   for (const s of [-1, 1]) cone(bx + s * 4.8, bz + 22.5); barrier(bx - 8, bz + 22.4, 0);
 }
-// the edge of town: a sidewalk ring round the outside, trees, hills and a far skyline
+// the edge of town: a sidewalk ring round the outside (open where the streets run on out to the ring road),
+// a belt of trees, and the welcome sign. Past that it's the world's (js/world.js): no more backdrop here.
 function outskirts(){
-  const y = 0.08, wc = 0xc8c2b6;
+  const y = 0.08, wc = 0xc8c2b6, cc = 0xd8d4ca;
+  // the pieces of [-130, 130] not on a street
+  const open = []; let p0 = -130;
+  for (const r of ROADS) { if (r - RH > p0) open.push([p0, r - RH]); p0 = r + RH; }
+  if (p0 < 130) open.push([p0, 130]);
   for (const s of [-1, 1]) {
-    tiles(4, -130, 130, s > 0 ? 127 : -130, s > 0 ? 130 : -127, y, TX.paver, wc, 2, { ns: 1 }, 0.03);
-    tiles(4, s > 0 ? 127 : -130, s > 0 ? 130 : -127, -127, 127, y, TX.paver, wc, 2, { ns: 1 }, 0.03);
-    bb(-127, 127, 0, 0.1, s * 127 - 0.25 * (s < 0 ? 1 : 0), s * 127 + 0.25 * (s > 0 ? 1 : 0), 0xd8d4ca, { ns: 1, nb: 1 });
-    bb(s * 127 - 0.25 * (s < 0 ? 1 : 0), s * 127 + 0.25 * (s > 0 ? 1 : 0), 0, 0.1, -127, 127, 0xd8d4ca, { ns: 1, nb: 1 });
+    const z0 = s > 0 ? 127 : -130, z1 = s > 0 ? 130 : -127, cz0 = s * 127 - 0.25 * (s < 0 ? 1 : 0), cz1 = s * 127 + 0.25 * (s > 0 ? 1 : 0);
+    for (const [a, b] of open) {
+      tiles(4, a, b, z0, z1, y, TX.paver, wc, 2, { ns: 1 }, 0.03);
+      const ca = Math.max(a, -127), cb = Math.min(b, 127);
+      if (cb > ca) bb(ca, cb, 0, 0.1, cz0, cz1, cc, { ns: 1, nb: 1 });
+      // along x = ±127..130 (the corners are done by the strips along z)
+      const ia = Math.max(a, -127), ib = Math.min(b, 127);
+      if (ib > ia) { tiles(4, z0, z1, ia, ib, y, TX.paver, wc, 2, { ns: 1 }, 0.03); bb(cz0, cz1, 0, 0.1, ia, ib, cc, { ns: 1, nb: 1 }); }
+    }
+    // the curb's ends where the sidewalk stops at a street
+    for (const r of ROADS) for (const e of [r - RH, r + RH]) { if (Math.abs(e) >= 130) continue; bb(e - 0.125, e + 0.125, 0, 0.1, z0, z1, cc, { ns: 1, nb: 1 }); bb(z0, z1, 0, 0.1, e - 0.125, e + 0.125, cc, { ns: 1, nb: 1 }); }
     for (let a = -90; a <= 90; a += 60) { for (const off of [-12, 12]) { lamp(a + off, s * 127.55, yawOf(0, -s), 1); lamp(s * 127.55, a + off, yawOf(-s, 0), 1); } }
   }
-  // a belt of trees and hedges beyond the walkable edge
+  // a belt of trees and hedges just beyond the walkable edge (clear of the streets running out)
   for (let k = 0; k < 110; k++) {
-    const side = k % 4, t = rr(-150, 150), dd = rr(137, 156);
+    const side = k % 4, t = rr(-145, 145), dd = rr(137, 147);
     const x = side === 0 || side === 1 ? t : side === 2 ? -dd : dd, z = side === 0 ? -dd : side === 1 ? dd : t;
-    if (ROADS.some((r) => Math.abs((side < 2 ? x : z) - r) < 9)) continue;
-    tree(x, z, rr(1.1, 1.8), rnd() < 0.35 ? 'pine' : 'round', false);
-  }
-  for (let k = 0; k < 24; k++) { const a = k / 24 * PI * 2, d = rr(200, 240); shp(T.blob, Math.cos(a) * d, -6, Math.sin(a) * d, rr(30, 50), rr(14, 26), rr(30, 50), rpick([0x6a9a5a, 0x5a8a50, 0x7aa868]), { ns: 1 }); }
-  // the far skyline
-  for (let k = 0; k < 64; k++) {
-    const side = k % 4, t = rr(-200, 200), dd = rr(190, 220), w = rr(16, 28), h = rr(12, 38);
-    const x = side < 2 ? t : side === 2 ? -dd : dd, z = side === 0 ? -dd : side === 1 ? dd : t;
-    const c = rpick([0xa8b6c6, 0xb4bfcc, 0x9eacbc, 0xbcc2c8]);
-    for (let f = 0; f < 4; f++) { pushF(x, 0, z, f * HP); const n = Math.max(1, Math.round(h / 16)); for (let i = 0; i < n; i++) qd(0, h * (i + 0.5) / n, w / 2, w, h / n, 0, c, { ns: 1, uv: CX.far, glow: 0xffe0a8, gi: 0.8, th: rr(0.1, 0.6) }); popF(); }
-    qd(x, h, z, w, w, 4, shade(c, 0.8), { ns: 1 });
+    if (ROADS.some((r) => Math.abs((side < 2 ? x : z) - r) < 10.5)) continue;
+    if (Math.abs(x) < 136 && Math.abs(z) < 136) continue;
+    tree(x, z, rr(1.1, 1.6), rnd() < 0.35 ? 'pine' : 'round', true);
   }
   // the welcome sign
   pushF(16, 0, 138.5, PI); for (const s of [-1, 1]) cy(s * 3.6, 0, 0, 0.18, 3.4, 0x5a3a22, null, 6); bb(-4.2, 4.2, 1.2, 3.8, -0.1, 0.1, 0x3a6a4a); qd(0, 2.5, -0.11, 8, 2.5, 2, 0xffffff, { uv: CX.welcome, glow: 0xffffff, gi: 0.6, th: 0.2 }); popF();
+  addWorld(12, 20, 138.3, 138.7, 3.8);
+}
+
+// kerbside parking along the town's streets (HX.parkSpots: the vehicles module parks cars there): in the kerb lane,
+// facing the way that side's traffic goes (right-hand traffic), clear of the crossings, the bank's front and the crew's drive
+function parking(){
+  const out = HX.parkSpots || (HX.parkSpots = []);
+  let seed = 4242; const R = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const skip = (x, z) => (x > -94 && x < -74 && z > 55 && z < 72) || (x > 55 && x < 72 && z > -52 && z < -12) || Math.hypot(x + 18, z - 55) < 9;
+  for (const r of ROADS) for (let k = 0; k < ROADS.length - 1; k++) {
+    const a = ROADS[k] + 15, b = ROADS[k + 1] - 15;
+    for (const ax of [0, 1]) for (const side of [-1, 1]) {
+      if (R() < 0.3) continue;
+      for (let t = a + 3; t <= b - 3 + 1e-6; t += 6.5) {
+        const x = ax === 0 ? t : r + side * 5.4, z = ax === 0 ? r + side * 5.4 : t;
+        if (skip(x, z)) continue;
+        // along x: the south side goes east (h -90°); along z: the east side goes north (h 0)
+        const h = ax === 0 ? (side > 0 ? -HP : HP) : (side > 0 ? 0 : PI);
+        out.push({ x, z, h, kind: 'kerb', area: 'city' });
+      }
+    }
+  }
 }
 
 // ---------------------------------------------------------------- assembling the meshes
-function makeMat(rough, metal){
-  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, map: S.tex, emissive: 0x000000, emissiveMap: S.mask, vertexColors: true, roughness: rough, metalness: metal || 0, flatShading: true });
+function makeMat(rough, metal, tex, mask, key){
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, map: tex || S.tex, emissive: 0x000000, emissiveMap: mask || S.mask, vertexColors: true, roughness: rough, metalness: metal || 0, flatShading: true });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uNight = S.uNight; sh.uniforms.uTime = S.uTime;
     sh.vertexShader = sh.vertexShader
@@ -1522,13 +1589,18 @@ function makeMat(rough, metal){
       .replace('#include <common>', '#include <common>\nvarying vec4 vGlow;\nuniform float uNight;')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vGlow.rgb * smoothstep(vGlow.w, vGlow.w + 0.12, uNight) * emissiveColor.rgb;');
   };
-  m.customProgramCacheKey = () => 'heistcity-' + rough + '-' + (metal || 0);
+  m.customProgramCacheKey = () => 'heistcity-' + rough + '-' + (metal || 0) + (key || '');
   return m;
 }
 function finalize(){
   S.mats = [makeMat(0.86, 0), makeMat(0.28, 0.15)];
+  S.stats = finalizeMap(S.chunks, 'city', S.cityMeshes);
+  for (const e of S.cityMeshes) HX.scene.add(e.mesh);
+}
+// the merged buffers of a chunk map → meshes (not added to the scene): out gets { mesh, cx, cz, ns }
+function finalizeMap(map, name, out){
   let tris = 0, verts = 0;
-  for (const ch of S.chunks.values()) {
+  for (const ch of map.values()) {
     if (!ch.vc) continue;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(ch.p.a.slice(0, ch.p.n), 3));
@@ -1541,12 +1613,36 @@ function finalize(){
     g.setIndex(new THREE.BufferAttribute(idx, 1));
     g.computeBoundingSphere(); g.boundingSphere.radius += 0.5;
     const mesh = new THREE.Mesh(g, S.mats[ch.mat]);
-    mesh.castShadow = !ch.ns; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.name = 'city';
-    HX.scene.add(mesh);
+    mesh.castShadow = !ch.ns; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.name = name;
+    out.push({ mesh, cx: ch.cx, cz: ch.cz, ns: ch.ns });
     tris += ch.ix.n / 3; verts += ch.vc;
   }
-  S.chunks.clear();
-  S.stats = { tris: Math.round(tris), verts };
+  map.clear();
+  return { tris: Math.round(tris), verts };
+}
+// what the cameras see from: the views' players (the camera is a few metres behind), a cutscene's camera, the menu's
+const VP = [];
+function viewers(){
+  VP.length = 0;
+  const G = HX.G;
+  if (HX.cine && HX.cine.camera) VP.push(HX.cine.camera.position);
+  if (!G || G.phase === 'menu' || !HX.views || !HX.views.length) { if (HX.menuCam) VP.push(HX.menuCam.position); }
+  else if (G.step === 'intro' && HX.introCam) VP.push(HX.introCam.position);
+  else for (const v of HX.views) if (v.p && v.p.pos) VP.push(v.p.pos);
+  if (!VP.length) VP.push({ x: 0, y: 0, z: 0 });
+  return VP;
+}
+function viewDist(){ const f = HX.scene.fog; return Math.min(f && f.isFog ? f.far + 45 : 600, HX.quality === 'low' ? 380 : 600); }
+// city chunks out in the fog (the player is out in the world) aren't drawn
+function cull(){
+  const vp = viewers(), D = viewDist();
+  for (const e of S.cityMeshes) {
+    const bs = e.mesh.geometry.boundingSphere; let vis = false;
+    for (const p of vp) { const dx = p.x - bs.center.x, dz = p.z - bs.center.z, r = D + bs.radius; if (dx * dx + dz * dz < r * r) { vis = true; break; } }
+    e.mesh.visible = vis;
+  }
+  if (S.tlMesh) S.tlMesh.visible = vp.some((p) => Math.abs(p.x) < 130 + D && Math.abs(p.z) < 130 + D);
+  if (S.light.c) S.light.c.on = vp.some((p) => Math.abs(p.x) < 150 + D && Math.abs(p.z) < 150 + D);
 }
 function glowTex(soft){
   const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
@@ -1567,17 +1663,21 @@ function dynamics(){
     mesh.instanceMatrix.needsUpdate = true; mesh.frustumCulled = false; mesh.name = 'city-signals';
     HX.scene.add(mesh); S.tlMesh = mesh; S.tlOn = new Int8Array(n).fill(-1);
   }
-  // halos round the lamps at night
-  const hp = S.halos, nh = hp.length / 5;
+  S.light.c = lightMeshes(S.halos, S.pools, 'city');
+}
+// halos round the lamps and pools of light under them, at night (one Points and one mesh for a whole set)
+function lightMeshes(hp, pp, name){
+  const out = { pts: null, pool: null };
+  const nh = hp.length / 5;
   if (nh) {
     const pos = new Float32Array(nh * 3), colA = new Float32Array(nh * 3);
     for (let k = 0; k < nh; k++) { pos[k * 3] = hp[k * 5]; pos[k * 3 + 1] = hp[k * 5 + 1]; pos[k * 3 + 2] = hp[k * 5 + 2]; const c = LC(hp[k * 5 + 3]); colA[k * 3] = c.r; colA[k * 3 + 1] = c.g; colA[k * 3 + 2] = c.b; }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(colA, 3));
     const m = new THREE.PointsMaterial({ size: 4.2, map: glowTex(false), vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0, sizeAttenuation: true });
-    const pts = new THREE.Points(g, m); pts.visible = false; pts.name = 'city-halos'; HX.scene.add(pts); S.haloPts = pts;
+    const pts = new THREE.Points(g, m); pts.visible = false; pts.name = name + '-halos'; HX.scene.add(pts); out.pts = pts;
   }
   // soft pools of light on the ground under the lamps
-  const pp = S.pools, np = pp.length / 3;
+  const np = pp.length / 3;
   if (np) {
     const pos = new Float32Array(np * 12), uv = new Float32Array(np * 8), idx = new Uint16Array(np * 6);
     for (let k = 0; k < np; k++) {
@@ -1588,8 +1688,9 @@ function dynamics(){
     }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setIndex(new THREE.BufferAttribute(idx, 1));
     const m = new THREE.MeshBasicMaterial({ map: glowTex(true), color: 0xffcf8a, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    const mesh = new THREE.Mesh(g, m); mesh.visible = false; mesh.name = 'city-pools'; mesh.renderOrder = 1; HX.scene.add(mesh); S.poolMesh = mesh;
+    const mesh = new THREE.Mesh(g, m); mesh.visible = false; mesh.name = name + '-pools'; mesh.renderOrder = 1; HX.scene.add(mesh); out.pool = mesh;
   }
+  return out;
 }
 function build(){
   const t0 = performance.now();
@@ -1620,16 +1721,23 @@ function build(){
   step('finB', () => finB(90, 30));
   step('apartments', () => apartments(90, 90));
   step('outskirts', outskirts);
+  step('parking', parking);
   step('finalize', finalize);
   step('dynamics', dynamics);
   S.built = true;
+  window.HeistCity.kit = makeKit();
+  console.log('HeistCity: atlas used to y=' + (AT.y + AT.rowH) + ' of ' + AW + ', props ' + S.props);
   console.log('HeistCity: built in ' + Math.round(performance.now() - t0) + ' ms', S.stats, 'signals ' + S.tl.length, 'halos ' + S.halos.length / 5);
 }
 function frame(dt){
   S.t += dt; S.uTime.value = S.t;
   const night = clamp(+HX.night || 0, 0, 1); S.uNight.value = night;
-  if (S.haloPts) { S.haloPts.visible = night > 0.03; S.haloPts.material.opacity = Math.min(1, night * 1.1); }
-  if (S.poolMesh) { S.poolMesh.visible = night > 0.03; S.poolMesh.material.opacity = night * 0.85; }
+  for (const k in S.light) {
+    const L = S.light[k];
+    if (L.pts) { L.pts.visible = night > 0.03 && L.on !== false; L.pts.material.opacity = Math.min(1, night * 1.1); }
+    if (L.pool) { L.pool.visible = night > 0.03 && L.on !== false; L.pool.material.opacity = night * 0.85; }
+  }
+  cull();
   const m = S.tlMesh; if (!m) return;
   let dirty = false;
   const blink = (S.t % 2.2) < 0.35 ? 1 : 0;
@@ -1639,6 +1747,59 @@ function frame(dt){
     if (S.tlOn[k] !== on) { S.tlOn[k] = on; m.setColorAt(k, on ? S.on[e.kind] : S.off[e.kind]); dirty = true; }
   }
   if (dirty) m.instanceColor.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------- the kit: js/world.js builds the rest of the world with
+// the same atlas, materials, merging and props as the town (begin → shapes, props, colliders → end → meshes per WC cell)
+const RQ = { pos: new Float32Array(12), nor: new Float32Array(12), uv: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]), idx: new Uint32Array([0, 1, 2, 0, 2, 3]), n: 4 };
+const RT = { pos: new Float32Array(9), nor: new Float32Array(9), uv: new Float32Array([0, 0, 1, 0, 0.5, 1]), idx: new Uint32Array([0, 1, 2]), n: 3 };
+let IDM = null;
+// a free quad (world points a b c d, in order round it) facing roughly 'up' (a vector); uvs: [u,v]x4 in 0..1 of o.uv's rect
+function quad4(a, b, c, d, hex, o, up, uvs){
+  // (positions relative to the middle: put() picks the chunk from the matrix' translation)
+  const mx = (a[0] + b[0] + c[0] + d[0]) / 4, my = (a[1] + b[1] + c[1] + d[1]) / 4, mz = (a[2] + b[2] + c[2] + d[2]) / 4;
+  const P = RQ.pos; P.set([a[0] - mx, a[1] - my, a[2] - mz, b[0] - mx, b[1] - my, b[2] - mz, c[0] - mx, c[1] - my, c[2] - mz, d[0] - mx, d[1] - my, d[2] - mz]);
+  IDM.makeTranslation(mx, my, mz);
+  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+  let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+  const flip = up && (nx * up[0] + ny * up[1] + nz * up[2] < 0);
+  if (flip) { nx = -nx; ny = -ny; nz = -nz; RQ.idx.set([0, 2, 1, 0, 3, 2]); } else RQ.idx.set([0, 1, 2, 0, 2, 3]);
+  for (let k = 0; k < 4; k++) { RQ.nor[k * 3] = nx; RQ.nor[k * 3 + 1] = ny; RQ.nor[k * 3 + 2] = nz; }
+  if (uvs) RQ.uv.set(uvs); else RQ.uv.set([0, 0, 1, 0, 1, 1, 0, 1]);
+  put(RQ, IDM, hex, o);
+}
+function tri3(a, b, c, hex, o, up){
+  const mx = (a[0] + b[0] + c[0]) / 3, my = (a[1] + b[1] + c[1]) / 3, mz = (a[2] + b[2] + c[2]) / 3;
+  const P = RT.pos; P.set([a[0] - mx, a[1] - my, a[2] - mz, b[0] - mx, b[1] - my, b[2] - mz, c[0] - mx, c[1] - my, c[2] - mz]);
+  IDM.makeTranslation(mx, my, mz);
+  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+  let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+  if (up && nx * up[0] + ny * up[1] + nz * up[2] < 0) { nx = -nx; ny = -ny; nz = -nz; RT.idx.set([0, 2, 1]); } else RT.idx.set([0, 1, 2]);
+  for (let k = 0; k < 3; k++) { RT.nor[k * 3] = nx; RT.nor[k * 3 + 1] = ny; RT.nor[k * 3 + 2] = nz; }
+  put(RT, IDM, hex, o);
+}
+function kitBegin(o){
+  o = o || {};
+  S.saved = { rr, rnd, rpick };
+  if (o.rng) { const g = o.rng; rnd = g; rr = (a, b) => a + g() * (b - a); rpick = (arr) => arr[Math.floor(g() * arr.length)]; }
+  S.wmode = true; S.wspots = []; S.halos = []; S.pools = []; S.roadHit = o.roadHit || null;
+  FR = new THREE.Matrix4(); FRS.length = 0; S.mute = false; IDM = new THREE.Matrix4();
+}
+function kitEnd(){
+  const meshes = [], stats = finalizeMap(S.wchunks, 'world', meshes);
+  const light = lightMeshes(S.halos, S.pools, 'world'); S.light.w = light;
+  rr = S.saved.rr; rnd = S.saved.rnd; rpick = S.saved.rpick;
+  S.wmode = false; S.halos = []; S.pools = []; S.roadHit = null; FR = new THREE.Matrix4(); FRS.length = 0; S.mute = false;
+  return { meshes, light, stats };
+}
+function makeKit(){
+  return {
+    WC, WO, T, TX, CX, CS, CA, CW, CO, LEAF, AUTUMN, S,
+    begin: kitBegin, end: kitEnd, mats: S.mats, matFor: (tex, mask, rough, metal) => { S.mats.push(makeMat(rough || 0.86, metal || 0, tex, mask, '-w' + S.mats.length)); return S.mats.length - 1; }, uNight: S.uNight, uTime: S.uTime, viewers, viewDist,
+    put, box, bb, cy, cyr, shp, qd, qdr, tiles, deco, pushF, popF, wpt, quad4, tri3, halo, pool, addWorld, col, prop, onBreak, lightOff,
+    SHOPS, PASTEL: typeof PASTEL !== 'undefined' ? PASTEL : null, shade, jit, glowO, win, wallLamp, roofSlabs, bldg, house, warehouse, storefront, tree, shrub, lamp, bench, hydrant, meter, bin, newsBox,
+    utilBox, planter, cone, barrier, bikeRack, busStop, crate, pallet, drum, dumpster, container, truck, fence, hedge, flag, fountain, stopSign
+  };
 }
 
 window.HeistCity = {

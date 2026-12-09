@@ -126,6 +126,11 @@ function putBlob(x, z, yaw, sx, sz, y, k){
   A.tmpCol.setRGB(k, k, k); A.blobs.setColorAt(blobN, A.tmpCol);
   blobN++;
 }
+// a blob lies 1.5 cm over the floor under it (rugs, the bank's raised staff floor: HX.floorY from the interiors)
+function blobY(HX, x, z){
+  const f = typeof HX.floorY === 'function' ? HX.floorY(x, z) : null;
+  return (typeof f === 'number' && isFinite(f) ? f : 0.05) + 0.015;
+}
 function updateBlobs(HX){
   if (!A.blobs) return;
   blobN = 0;
@@ -139,13 +144,13 @@ function updateBlobs(HX){
   for (let i = 0; ps && i < ps.length; i++) {
     const p = ps[i], g = p.m && p.m.group; if (!g || g.parent !== scene || !g.visible) continue;
     const h = Math.max(0, g.position.y), f = clamp(1 - h / 4, 0.25, 1), s = (g.scale.x || 1) * 1.25 * (1 + h * 0.12);
-    putBlob(g.position.x, g.position.z, 0, s, s, 0.065, 0.6 * f);
+    putBlob(g.position.x, g.position.z, 0, s, s, blobY(HX, g.position.x, g.position.z), 0.6 * f);
   }
   const ns = HX.npcs;
   for (let i = 0; ns && i < ns.length; i++) {
     const n = ns[i], g = n.m && n.m.group; if (!g || g.parent !== scene || !g.visible) continue;
     const dead = !!n.dead, s = (g.scale.x || 1) * (dead ? 1.6 : 1.2);
-    putBlob(g.position.x, g.position.z, g.rotation.y, s, dead ? s * 1.3 : s, 0.065, dead ? 0.45 : 0.55);
+    putBlob(g.position.x, g.position.z, g.rotation.y, s, dead ? s * 1.3 : s, blobY(HX, g.position.x, g.position.z), dead ? 0.45 : 0.55);
   }
   A.blobs.count = blobN;
   A.blobs.instanceMatrix.needsUpdate = true;
