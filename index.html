@@ -218,8 +218,9 @@ body.driving.passenger #tReload,body.driving.passenger #tSwap{display:block}
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<!-- online play needs the game server (server.js); a static host like GitHub Pages has none: don't ask it for socket.io -->
-<script>if (!/\.github\.io$/.test(location.hostname)) document.write('<script src="/socket.io/socket.io.js"><\/script>');</script>
+<!-- online play needs the game server (server.js); a static host like GitHub Pages has none: don't ask it for socket.io.
+     (relative: the game also runs under a path, e.g. https://host/bogo-gta/ behind a proxy) -->
+<script>if (!/\.github\.io$/.test(location.hostname)) document.write('<script src="socket.io/socket.io.js"><\/script>');</script>
 <script src="js/art.js"></script>
 <script src="js/city.js"></script>
 <script src="js/interiors.js"></script>
@@ -2148,7 +2149,7 @@ function sampleSnap(e, T){
 function netConnect(){
   if (NET.sock) return NET.sock;
   if (!window.io) { $('netNote').textContent = 'Online play needs the game server: run npm start and open the game from it.'; return null; }
-  NET.sock = io();
+  NET.sock = io({ path: location.pathname.replace(/[^/]*$/, '') + 'socket.io' });   // the page's own folder (works under a path prefix)
   NET.sock.on('msg', onNet);
   NET.sock.on('peer', (m) => { NET.here = !!m.here; if (!NET.here) { NET.them.ch = null; if (G.net && G.phase !== 'menu') partnerLeft(); } paintNet(); });
   return NET.sock;
