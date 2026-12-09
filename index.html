@@ -858,6 +858,8 @@ function engineSound(speed, on){
 // buildings and a couple of parks; the crew's house is in the south-west block and the
 // bank in the east. A seeded random draws it, so every computer builds the same city.
 const ROADS = [-120, -60, 0, 60, 120], RHALF = 7, EDGE = 134;
+// the whole world (the city is the middle of it): nothing walks or drives past this
+const WORLD_HALF = 1100;
 const BLOCKS = [-90, -30, 30, 90];
 let rng = seeded(7331);
 const rr = (a, b) => a + rng() * (b - a);
@@ -892,7 +894,7 @@ function boxesNear(x, z, r){
 function pushOut(p, r, y){
   let hit = false;
   for (const b of boxesNear(p.x, p.z, r)) {
-    if (b.off || b.y1 < 0.4 || y >= b.y1) continue;
+    if (b.off || b.camOnly || b.y1 < 0.4 || y >= b.y1) continue;
     const cx = clamp(p.x, b.x0, b.x1), cz = clamp(p.z, b.z0, b.z1);
     const dx = p.x - cx, dz = p.z - cz, d2 = dx * dx + dz * dz;
     if (d2 >= r * r) continue;
@@ -903,7 +905,7 @@ function pushOut(p, r, y){
     }
     hit = true;
   }
-  if (Math.abs(p.x) > EDGE || Math.abs(p.z) > EDGE) { p.x = clamp(p.x, -EDGE, EDGE); p.z = clamp(p.z, -EDGE, EDGE); hit = true; }
+  if (Math.abs(p.x) > WORLD_HALF || Math.abs(p.z) > WORLD_HALF) { p.x = clamp(p.x, -WORLD_HALF, WORLD_HALF); p.z = clamp(p.z, -WORLD_HALF, WORLD_HALF); hit = true; }
   return hit;
 }
 // a ray against one box: the distance in, or Infinity (a ray starting inside doesn't count)
@@ -1133,17 +1135,74 @@ function setVault(open){
 }
 
 // ---------------------------------------------------------------- the road map (for the cops, traffic and the GPS)
-const NODES = [];
-for (let i = 0; i < ROADS.length; i++) for (let j = 0; j < ROADS.length; j++) NODES.push({ i, j, x: ROADS[i], z: ROADS[j] });
-const nodeAt = (i, j) => (i < 0 || j < 0 || i >= ROADS.length || j >= ROADS.length) ? null : NODES[i * ROADS.length + j];
-const nearIdx = (v) => { let bi = 0; for (let i = 1; i < ROADS.length; i++) if (Math.abs(ROADS[i] - v) < Math.abs(ROADS[bi] - v)) bi = i; return bi; };
-const nearestNode = (x, z) => nodeAt(nearIdx(x), nearIdx(z));
-const nbrs = (n) => [nodeAt(n.i + 1, n.j), nodeAt(n.i - 1, n.j), nodeAt(n.i, n.j + 1), nodeAt(n.i, n.j - 1)].filter(Boolean);
-// the crossings to drive through from here to there, shortest first (breadth-first on the grid)
+// A graph of nodes (crossings and bends) joined by straight two-way road pieces. The city grid is
+// the first part of it; other modules add more roads (HX.roads.addPath) in their init.
+// node: { id, x, z, links: [{ n, e }], i?, j? (city grid crossings only) }
+// edge: { a, b, len, half (road half width), lane (lane centre offset from the middle), speed, kind }
+const NODES = [], EDGES = [];
+const ROADNET = { nodes: NODES, edges: EDGES, ver: 0 };
+const GRID_IDX = new Map();
+function addNode(x, z, o){
+  // reuse a node already (almost) there: paths that meet share their crossing
+  for (const n of NODES) if (Math.abs(n.x - x) < 1.5 && Math.abs(n.z - z) < 1.5) { if (o) Object.assign(n, o); return n; }
+  const n = Object.assign({ id: NODES.length, x, z, links: [] }, o || {});
+  NODES.push(n); ROADNET.ver++;
+  return n;
+}
+function linkNodes(a, b, o){
+  if (a === b || a.links.some(l => l.n === b)) return null;
+  const e = Object.assign({ a, b, len: Math.hypot(a.x - b.x, a.z - b.z), half: RHALF, lane: 3.5, speed: 11, kind: 'street' }, o || {});
+  EDGES.push(e); a.links.push({ n: b, e }); b.links.push({ n: a, e }); ROADNET.ver++;
+  return e;
+}
+// a road through these points ([[x, z], ...]); o: { half, lane, speed, kind }; returns its nodes
+function addPath(pts, o){
+  const ns = pts.map(([x, z]) => addNode(x, z));
+  for (let k = 1; k < ns.length; k++) linkNodes(ns[k - 1], ns[k], o);
+  return ns;
+}
+for (let i = 0; i < ROADS.length; i++) for (let j = 0; j < ROADS.length; j++) GRID_IDX.set(i + ',' + j, addNode(ROADS[i], ROADS[j], { i, j }));
+const nodeAt = (i, j) => GRID_IDX.get(i + ',' + j) || null;
+for (let i = 0; i < ROADS.length; i++) for (let j = 0; j < ROADS.length; j++) {
+  if (i + 1 < ROADS.length) linkNodes(nodeAt(i, j), nodeAt(i + 1, j));
+  if (j + 1 < ROADS.length) linkNodes(nodeAt(i, j), nodeAt(i, j + 1));
+}
+function nearestNode(x, z){
+  let best = null, bd = Infinity;
+  for (const n of NODES) { const d = (n.x - x) * (n.x - x) + (n.z - z) * (n.z - z); if (d < bd) { bd = d; best = n; } }
+  return best;
+}
+const nbrs = (n) => n.links.map(l => l.n);
+const edgeOf = (a, b) => { const l = a.links.find(q => q.n === b); return l ? l.e : null; };
+// the nearest point on any road: { x, z, e (the edge), t (0..1 along a→b), d (distance) }
+function nearestRoad(x, z){
+  let best = null;
+  for (const e of EDGES) {
+    const ax = e.a.x, az = e.a.z, dx = e.b.x - ax, dz = e.b.z - az, L2 = dx * dx + dz * dz || 1;
+    const t = clamp(((x - ax) * dx + (z - az) * dz) / L2, 0, 1), px = ax + dx * t, pz = az + dz * t, d = Math.hypot(x - px, z - pz);
+    if (!best || d < best.d) best = { x: px, z: pz, e, t, d };
+  }
+  return best;
+}
+// the crossings to drive through from here to there, quickest first (A* on the road graph)
 function route(x, z, tx, tz){
   const s = nearestNode(x, z), t = nearestNode(tx, tz);
-  const prev = new Map([[s, null]]), q = [s];
-  while (q.length) { const n = q.shift(); if (n === t) break; for (const m of nbrs(n)) if (!prev.has(m)) { prev.set(m, n); q.push(m); } }
+  if (!s || !t) return [];
+  const g = new Map([[s, 0]]), prev = new Map([[s, null]]), open = [s], done = new Set();
+  const h = (n) => Math.hypot(n.x - t.x, n.z - t.z) / 30;
+  const f = new Map([[s, h(s)]]);
+  while (open.length) {
+    let bi = 0; for (let k = 1; k < open.length; k++) if (f.get(open[k]) < f.get(open[bi])) bi = k;
+    const n = open.splice(bi, 1)[0];
+    if (n === t) break;
+    done.add(n);
+    for (const { n: m, e } of n.links) {
+      if (done.has(m)) continue;
+      const c = g.get(n) + e.len / (e.speed || 11);
+      if (!g.has(m) || c < g.get(m)) { g.set(m, c); f.set(m, c + h(m)); prev.set(m, n); if (!open.includes(m)) open.push(m); }
+    }
+  }
+  if (!prev.has(t)) return [t];
   const path = []; for (let n = t; n; n = prev.get(n)) path.unshift(n);
   // already past the first crossing (between it and the next)? skip it
   if (path.length > 1 && Math.hypot(path[1].x - x, path[1].z - z) < Math.hypot(path[1].x - path[0].x, path[1].z - path[0].z)) path.shift();
@@ -1199,9 +1258,12 @@ const cars = [];
 let carSeq = 0;
 function makeCar(kind, x, z, h, id){
   const v = buildCar(kind); scene.add(v.group);
-  const c = { id: id === undefined ? ++carSeq : id, kind, v, pos: new V3(x, 0, z), h, speed: 0, steer: 0, hp: kind === 'getaway' ? 600 : kind === 'police' ? 220 : 160,
-    maxHp: kind === 'getaway' ? 600 : kind === 'police' ? 220 : 160, seats: [null, null], wreck: false, crew: 0, ai: null, flashT: rand(0, 1), smokeT: 0, hitT: 0,
-    prev: new V3(x, 0, z), prevH: h, snaps: null };
+  const base = kind.split(':')[0];
+  const c = { id: id === undefined ? ++carSeq : id, kind, v, pos: new V3(x, 0, z), h, speed: 0, steer: 0, hp: v.hp || (base === 'getaway' ? 600 : base === 'police' ? 220 : 160),
+    maxHp: v.hp || (base === 'getaway' ? 600 : base === 'police' ? 220 : 160), seats: [null, null], wreck: false, crew: 0, ai: null, flashT: rand(0, 1), smokeT: 0, hitT: 0,
+    prev: new V3(x, 0, z), prevH: h, snaps: null, model: v.model || kind };
+  if (v.seats) c.seats = v.seats.map(() => null);
+  if (kind.indexOf(':') > 0) c.kind = kind.slice(0, kind.indexOf(':'));
   carSeq = Math.max(carSeq, c.id);
   cars.push(c);
   carVisual(c, 0);
@@ -1254,6 +1316,9 @@ function bump(c, impact){
   if (nearAnyView(c.pos, 60)) sfx.crash(impact);
   burst(cpt.set(c.pos.x, 0.8, c.pos.z), 8, [0xffd27a, 0xc8ccd2, 0x55585f], 4, 0.06, 0.4, -14, 0.5);
 }
+// The vehicle and police modules replace these (HX.VEH, HX.POL) in their init; the core only calls through them.
+const VEH = { drive: (...a) => driveCar(...a), collide: (dt) => carsVsCars(dt), bodyVsCars: (...a) => bodyVsCars(...a), populate: (dt) => {} };
+const POL = { tick: (dt) => policeTick(dt) };
 const fa = new V3(), fb = new V3();
 function carsVsCars(){
   for (let i = 0; i < cars.length; i++) for (let j = i + 1; j < cars.length; j++) {
@@ -1289,7 +1354,7 @@ function bodyVsCars(pos, onHit){
 // the host keeps every car's health; the other page reports dents to the getaway car
 function carHurt(c, d){
   if (c.wreck || d <= 0) return;
-  if (G.net && !G.host) { if (c.kind === 'getaway') netSend({ t: 'carhit', d: Math.round(d) }); return; }
+  if (G.net && !G.host) { if (!c.remote) netSend({ t: 'carhit', d: Math.round(d), cid: c.id }); return; }
   c.hp -= d;
   if (c.hp <= 0) { c.hp = 0; carWreck(c); }
 }
@@ -1404,7 +1469,7 @@ function footUpdate(p, dt){
   p.pos.addScaledVector(p.vel, dt);
   if (p.pos.y <= 0) { p.pos.y = 0; p.vel.y = 0; p.onGround = true; } else p.onGround = false;
   pushOut(p.pos, 0.45, p.pos.y);
-  bodyVsCars(p.pos, (c) => { if (c.kind === 'police' && G.host && time - (p.carHitT || -9) > 1) { p.carHitT = time; hurtPlayer(p, 20, c.pos); } });
+  VEH.bodyVsCars(p.pos, (c) => { if (c.kind === 'police' && G.host && time - (p.carHitT || -9) > 1) { p.carHitT = time; hurtPlayer(p, 20, c.pos); } });
   p.sprinting = sprint;
 }
 function startReload(p){
@@ -1427,7 +1492,7 @@ function gunTick(p, dt){
   if (p.in.reload) startReload(p);
   if (p.in.swap) swapGun(p);
 }
-const canShoot = (p) => !p.down && (!p.car || p.seat === 1) && G.step !== 'intro' && G.phase === 'play';
+const canShoot = (p) => !p.down && (!p.car || p.seat > 0) && G.step !== 'intro' && G.phase === 'play';
 const ro = new V3(), rd = new V3(), aimV = new V3(), rightV = new V3(), upV = new V3(), mzP = new V3(), hitP = new V3();
 function raySphere(o, d, cx, cy, cz, r){
   const ox = o.x - cx, oy = o.y - cy, oz = o.z - cz;
@@ -1541,11 +1606,14 @@ function reviveTick(dt){
 
 // ---------------------------------------------------------------- the getaway car's seats
 // The first one in drives; the second rides shotgun. The host decides who sits where.
+const seatsOf = (c) => c.v.seats || SEATS;
 function seatPlayer(p, c, seat){
   if (p.car === c && p.seat === seat) return;
   if (p.car) p.car.seats[p.seat] = null;
   c.seats[seat] = p.idx; p.car = c; p.seat = seat;
-  c.v.body.add(p.m.group); p.m.group.position.copy(SEATS[seat]); p.m.group.rotation.set(0, 0, 0);
+  c.v.body.add(p.m.group); p.m.group.position.copy(seatsOf(c)[seat]); p.m.group.rotation.set(0, 0, 0);
+  // whoever takes the wheel takes the car: no more AI driving it, and it's the crew's ride now
+  if (seat === 0) { c.ai = null; c.siren = false; if (c !== G.car) { G.car = c; HX.fire('ride', { car: c, by: p }); } }
   p.vel.set(0, 0, 0); p.camOff = 0; p.pitch = -0.15; if (seat === 0) p.yaw = c.h;
   if (nearAnyView(c.pos, 30)) sfx.door();
 }
@@ -1553,16 +1621,39 @@ function unseatPlayer(p){
   const c = p.car; if (!c) return;
   if (c.seats[p.seat] === p.idx) c.seats[p.seat] = null;
   scene.add(p.m.group);
-  const side = p.seat === 0 ? -2.3 : 2.3;
+  const side = (p.seat === 0 ? -1 : 1) * (c.v.exitW || 2.3);
   p.pos.set(c.pos.x + Math.cos(c.h) * side, 0, c.pos.z - Math.sin(c.h) * side);
   pushOut(p.pos, 0.45, 0);
   p.yaw = c.h; p.car = null; p.seat = -1; p.vel.set(0, 0, 0); p.prev.copy(p.pos);
   if (nearAnyView(c.pos, 30)) sfx.door();
 }
+// the vehicle a player on foot could get into: the nearest one with a free seat that's (nearly) stopped
+function carNear(p){
+  let best = null, bd = Infinity;
+  for (const c of cars) {
+    // (a crew car must be nearly stopped; a stranger's can still be rolling: you yank the driver out)
+    if (c.wreck || Math.abs(c.speed) > (c.ai ? 9 : 5) || !c.seats.some(s => s === null)) continue;
+    const r = (c.v.reach || 3.8), d = p.pos.distanceTo(c.pos);
+    if (d < r && d < bd) { bd = d; best = c; }
+  }
+  return best;
+}
+// a car is the crew's if it's the getaway car, the crew's ride, or one of them is already in it
+const crewCar = (c) => c.kind === 'getaway' || c === G.car || c.seats.some(s => s !== null);
 function enterCar(p){
-  const c = G.car; if (!c || c.wreck || p.car) return;
-  const seat = c.seats[0] === null ? 0 : c.seats[1] === null ? 1 : -1;
-  if (seat >= 0) seatPlayer(p, c, seat);
+  const c = carNear(p); if (!c || p.car) return;
+  // the wheel if it's free (unless the partner is heading for it in the crew's own car), else a passenger seat
+  const seat = c.seats[0] === null ? 0 : c.seats.findIndex(s => s === null);
+  if (seat < 0) return;
+  const jacked = seat === 0 && !crewCar(c) && (c.ai || c.crew > 0);
+  if (jacked) {
+    // the driver (and any cops riding along) bail out and run
+    carFwd(c, cfw);
+    HX.fire('carjack', { car: c, by: p, pos: new V3(c.pos.x + Math.cos(c.h) * 2.4, 0, c.pos.z - Math.sin(c.h) * 2.4) });
+    if (c.kind === 'police' && c.crew > 0) unloadCops(c);
+  }
+  c.speed = Math.min(Math.abs(c.speed), 1) * Math.sign(c.speed);
+  seatPlayer(p, c, seat);
 }
 function exitCar(p){ if (p.car && Math.abs(p.car.speed) < 6) unseatPlayer(p); }
 const seatW = new V3();
@@ -1571,8 +1662,8 @@ function seatFollow(){
   for (const p of G.players) {
     if (!p.car) continue;
     p.car.v.group.updateMatrixWorld(true);
-    p.pos.copy(SEATS[p.seat]); p.car.v.body.localToWorld(p.pos);
-    p.m.group.rotation.y = p.seat === 1 ? wrapAng(p.yaw - p.car.h) : 0;
+    p.pos.copy(seatsOf(p.car)[p.seat]); p.car.v.body.localToWorld(p.pos);
+    p.m.group.rotation.y = p.seat > 0 && !p.car.v.bike ? wrapAng(p.yaw - p.car.h) : 0;
   }
 }
 
@@ -1641,7 +1732,7 @@ function npcThink(n, dt){
   n.pos.x += n.vel.x * dt; n.pos.z += n.vel.z * dt;
   for (const o of npcs) { if (o === n || o.dead) continue; const ox = n.pos.x - o.pos.x, oz = n.pos.z - o.pos.z, od = Math.hypot(ox, oz); if (od < 0.9 && od > 1e-3) { n.pos.x += ox / od * (0.9 - od) * 0.5; n.pos.z += oz / od * (0.9 - od) * 0.5; } }
   pushOut(n.pos, 0.45, 0);
-  bodyVsCars(n.pos, (c) => { if (c.kind === 'getaway') hitNpc(n, Math.abs(c.speed) * 4, false, null); });
+  VEH.bodyVsCars(n.pos, (c) => { if (c.seats.some(q => q !== null) || c.kind === 'getaway') hitNpc(n, Math.abs(c.speed) * 4, false, null); });
   if (see && d < 42) { n.cd -= dt; if (n.cd <= 0) { n.cd = rand(0.55, 1.1) * (n.type === 'guard' ? 1.2 : 1); npcFire(n, T, d); } }
 }
 function npcFire(n, T, d){
@@ -1744,16 +1835,16 @@ function policeTick(dt){
 }
 function policeDrive(c, dt){
   const ai = c.ai;
-  if (c.wreck) { driveCar(c, 0, 0, 1, dt); return; }
+  if (c.wreck) { VEH.drive(c, 0, 0, 1, dt); return; }
   if (G.stars === 0 && ai.mode !== 'leave') { ai.mode = 'leave'; ai.route = null; c.siren = false; const far = NODES.filter(n => Math.hypot(n.x - c.pos.x, n.z - c.pos.z) > 100); ai.away = far.length ? pick(far) : pick(NODES); }
-  if (ai.mode === 'parked') { driveCar(c, 0, 0, 1, dt); return; }
+  if (ai.mode === 'parked') { VEH.drive(c, 0, 0, 1, dt); return; }
   if (ai.mode === 'leave') {
-    const s = aiFollow(c, ai.away.x, ai.away.z, 18, dt); driveCar(c, s.thr, s.steer, 0, dt);
+    const s = aiFollow(c, ai.away.x, ai.away.z, 18, dt); VEH.drive(c, s.thr, s.steer, 0, dt);
     if (G.players.every(p => p.pos.distanceTo(c.pos) > 110)) removeCar(c);
     return;
   }
   const T = foeOf(c.pos);
-  if (!T) { driveCar(c, 0, 0, 1, dt); return; }
+  if (!T) { VEH.drive(c, 0, 0, 1, dt); return; }
   let tx, tz, fast;
   if (onTail()) {
     // on their tail: straight after them, leading a car a little
@@ -1772,7 +1863,7 @@ function policeDrive(c, dt){
     tx = ai.search.x; tz = ai.search.z; fast = false;
   }
   const s = aiFollow(c, tx, tz, fast ? 30 : 22, dt);
-  driveCar(c, s.thr, s.steer, 0, dt);
+  VEH.drive(c, s.thr, s.steer, 0, dt);
 }
 function unloadCops(c){
   const rx = Math.cos(c.h), rz = -Math.sin(c.h);
@@ -1786,16 +1877,18 @@ function unloadCops(c){
 // whatever is in front of them.
 function spawnTraffic(){
   for (let k = 0; k < 7; k++) {
-    const n = pick(NODES), m = pick(nbrs(n)), ux = Math.sign(m.x - n.x), uz = Math.sign(m.z - n.z), f = rand(0.3, 0.7);
+    const near = NODES.filter(q => Math.hypot(q.x, q.z) < 160 && q.links.length);
+    const n = pick(near.length ? near : NODES), m = pick(nbrs(n)), dl = Math.hypot(m.x - n.x, m.z - n.z) || 1, ux = (m.x - n.x) / dl, uz = (m.z - n.z) / dl, f = rand(0.3, 0.7);
     const c = makeCar('traffic', n.x + (m.x - n.x) * f - uz * 3.5, n.z + (m.z - n.z) * f + ux * 3.5, Math.atan2(-ux, -uz));
     c.ai = { mode: 'traffic', prev: n, next: m };
     if (cars.some(o => o !== c && o.pos.distanceTo(c.pos) < 8) || c.pos.distanceTo(HOME.drive) < 20 || c.pos.distanceTo(BANK.lot) < 15) removeCar(c);
   }
 }
 function trafficDrive(c, dt){
-  if (c.wreck) { driveCar(c, 0, 0, 1, dt); return; }
-  const ai = c.ai, ux = Math.sign(ai.next.x - ai.prev.x), uz = Math.sign(ai.next.z - ai.prev.z);
-  const tx = ai.next.x - uz * 3.5, tz = ai.next.z + ux * 3.5;
+  if (c.wreck) { VEH.drive(c, 0, 0, 1, dt); return; }
+  const ai = c.ai, e = edgeOf(ai.prev, ai.next), dl = Math.hypot(ai.next.x - ai.prev.x, ai.next.z - ai.prev.z) || 1;
+  const ux = (ai.next.x - ai.prev.x) / dl, uz = (ai.next.z - ai.prev.z) / dl, lane = e ? e.lane : 3.5;
+  const tx = ai.next.x - uz * lane, tz = ai.next.z + ux * lane;
   if (Math.hypot(tx - c.pos.x, tz - c.pos.z) < 7) {
     const opts = nbrs(ai.next).filter(n => n !== ai.prev);
     ai.prev = ai.next; ai.next = opts.length ? pick(opts) : ai.prev;
@@ -1808,10 +1901,10 @@ function trafficDrive(c, dt){
   // a red light at the crossing ahead: stop at the line (not once already in the crossing)
   if (HX.signal) {
     const dn = Math.hypot(ai.next.x - c.pos.x, ai.next.z - c.pos.z);
-    if (dn < 17 && dn > 9.5 && !HX.signal(ai.next.i, ai.next.j, ux ? 'x' : 'z')) block = true;
+    if (ai.next.i !== undefined && dn < 17 && dn > 9.5 && !HX.signal(ai.next.i, ai.next.j, Math.abs(ux) > Math.abs(uz) ? 'x' : 'z')) block = true;
   }
-  const s = aiSteer(c, tx, tz, block ? 0 : 11);
-  driveCar(c, block ? 0 : s.thr, s.steer, block, dt);
+  const s = aiSteer(c, tx, tz, block ? 0 : (e ? e.speed : 11));
+  VEH.drive(c, block ? 0 : s.thr, s.steer, block, dt);
 }
 
 // ---------------------------------------------------------------- the mission
@@ -1858,18 +1951,18 @@ function promptKey(p){
   const partner = G.players.find(q => q !== p);
   if (partner && partner.down && partner.pos.distanceTo(p.pos) < 2.8) return 'revive';
   if (p.car) return Math.abs(p.car.speed) < 2.5 ? 'exit' : null;
-  const c = G.car;
-  if (c && !c.wreck && p.pos.distanceTo(c.pos) < 3.8 && (c.seats[0] === null || c.seats[1] === null) && Math.abs(c.speed) < 4) return 'car';
+  const c = carNear(p);
+  if (c) return crewCar(c) ? 'car' : 'steal';
   if (G.step === 'holdup' && p.pos.distanceTo(BANK.teller) < 4.4) return 'holdup';
   if (G.step === 'vault' && p.pos.distanceTo(BANK.vault) < 2.8) return 'vault';
   if (G.step === 'stash' && p.pos.distanceTo(HOME.safe) < 2.2) return 'stash';
   return null;
 }
-const PROMPTS = { revive: [true, 'Pick your partner up'], exit: [false, 'Get out'], car: [false, 'Get in the car'], holdup: [false, 'Hands up! Rob the teller'], vault: [true, 'Crack the vault'], stash: [false, 'Stash the cash'] };
+const PROMPTS = { revive: [true, 'Pick your partner up'], exit: [false, 'Get out'], car: [false, 'Get in'], steal: [false, 'Steal it'], holdup: [false, 'Hands up! Rob the teller'], vault: [true, 'Crack the vault'], stash: [false, 'Stash the cash'] };
 // the host does what a player's act press asks for
 function doAct(p, k){
   if (promptKey(p) !== k) return;
-  if (k === 'car') enterCar(p);
+  if (k === 'car' || k === 'steal') enterCar(p);
   else if (k === 'exit') exitCar(p);
   else if (k === 'holdup') { triggerAlarm(); for (const q of G.players) if (isLocal(q)) toastFor(q, 'Hands up!', 'Now crack the vault'); }
   else if (k === 'stash') finishMission();
@@ -1879,7 +1972,7 @@ function missionTick(dt){
   G.missionT += dt;
   const P = G.players, c = G.car;
   switch (G.step) {
-    case 'car': if (P.every(p => p.car === c)) setStep('drive'); break;
+    case 'car': if (P.every(p => p.car && p.car === P[0].car)) { G.car = P[0].car; setStep('drive'); } break;
     case 'drive': if (c.pos.distanceTo(BANK.lot) < 13 && Math.abs(c.speed) < 6) setStep('enter'); break;
     case 'enter': if (P.some(p => !p.car && insideBank(p.pos))) setStep('holdup'); break;
     case 'vault': {
@@ -1888,9 +1981,10 @@ function missionTick(dt){
       if (G.vault >= 1) { G.vaultOpen = true; setVault(true); sfx.crate(); setStep('escape'); }
       break;
     }
-    case 'escape': if (teamBags() > 0 && P.every(p => p.car === c)) setStep('lose'); break;
+    case 'escape': if (teamBags() > 0 && P.every(p => p.car && p.car === P[0].car)) { G.car = P[0].car; setStep('lose'); } break;
     case 'lose': {
-      if (G.missionT - G.lastSeen > LOSE_T) { G.stars = 0; for (const p of P) if (isLocal(p)) toastFor(p, 'You lost them!', 'Now drive home'); setStep('home'); }
+      // with the police module: lost once the stars are gone; without it, after a while out of sight
+      if (mod('HeistPolice') ? G.stars === 0 : G.missionT - G.lastSeen > LOSE_T) { G.stars = 0; for (const p of P) if (isLocal(p)) toastFor(p, 'You lost them!', 'Now drive home'); setStep('home'); }
       break;
     }
     case 'home': if (c.pos.distanceTo(HOME.drive) < 11 && Math.abs(c.speed) < 6) setStep('stash'); break;
@@ -1901,8 +1995,8 @@ function missionTick(dt){
     const [x, z] = BANK.bags[i];
     for (const p of P) if (!p.down && !p.car && Math.hypot(p.pos.x - x, p.pos.z - z) < 1.5) { G.bags[i] = true; G.carry[p.idx]++; bagMeshes[i].visible = false; if (isLocal(p)) { toastFor(p, '+$' + fmt(BAG_CASH)); sfx.cash(); } break; }
   });
+  // (a wrecked ride doesn't end it: steal another)
   if (P.every(p => p.down)) failMission('down');
-  else if (c.wreck) failMission('wreck');
 }
 function failMission(why){
   if (G.phase !== 'play') return;
@@ -2060,16 +2154,16 @@ function netTick(){
   const me = G.players.find(p => !p.remote);
   if (NET.tick % 4 === 0 && me) {
     const m = { t: 'me', ts: Math.round(performance.now()), p: [r2(me.pos.x), r2(me.pos.y), r2(me.pos.z)], y: r2(me.yaw), pi: r2(me.pitch), hp: Math.ceil(me.hp), dn: me.down ? 1 : 0, sh: me.shots, gi: me.gi, hd: me.in.actHold ? 1 : 0 };
-    if (me.car && me.seat === 0 && !G.host) { const c = me.car; m.car = [r2(c.pos.x), r2(c.pos.z), r2(c.h), r2(c.speed), r2(c.steer)]; }
+    if (me.car && me.seat === 0 && !G.host) { const c = me.car; m.car = [r2(c.pos.x), r2(c.pos.z), r2(c.h), r2(c.speed), r2(c.steer)]; m.cid = c.id; }
     netSend(m, true);
   }
   if (!G.host || NET.tick % 6 !== 0) return;
-  const c = G.car;
+  const x = {}; for (const n of MODS) hook(n, 'netWrite', HX, x);
   netSend({
     t: 'world', ts: Math.round(performance.now()), ph: G.phase, st: G.step, dl: G.dlg, sr: G.stars, ls: G.step === 'lose' ? Math.max(0, Math.ceil(LOSE_T - (G.missionT - G.lastSeen))) : -1,
-    al: G.alarm ? 1 : 0, va: r2(G.vault), bg: G.bags.map(b => b ? 1 : 0), cy: G.carry, se: c.seats, ki: G.kills, mt: Math.round(G.missionT), fa: G.fail,
-    car: [r2(c.pos.x), r2(c.pos.z), r2(c.h), r2(c.speed), r2(c.steer), Math.ceil(c.hp), c.wreck ? 1 : 0],
-    cars: cars.filter(o => o !== c).map(o => [o.id, o.kind === 'police' ? 1 : 0, r2(o.pos.x), r2(o.pos.z), r2(o.h), r2(o.speed), o.wreck ? 1 : 0, o.siren ? 1 : 0, Math.ceil(o.hp)]),
+    al: G.alarm ? 1 : 0, va: r2(G.vault), bg: G.bags.map(b => b ? 1 : 0), cy: G.carry, ki: G.kills, mt: Math.round(G.missionT), fa: G.fail,
+    gc: G.car ? G.car.id : -1, ps: G.players.map(p => p.car ? [p.car.id, p.seat] : null), x,
+    cars: cars.map(o => [o.id, o.model, r2(o.pos.x), r2(o.pos.z), r2(o.h), r2(o.speed), o.wreck ? 1 : 0, o.siren ? 1 : 0, Math.ceil(o.hp), r2(o.steer)]),
     npcs: npcs.map(n => [n.id, NPC_TYPES.indexOf(n.type), r2(n.pos.x), r2(n.pos.z), r2(n.yaw), n.dead ? 1 : 0, n.handsUp ? 1 : 0, r2(Math.hypot(n.vel.x, n.vel.z))]),
     sh: G.shotLog.splice(0)
   }, true);
@@ -2090,7 +2184,7 @@ function onNet(m){
     if (m.n !== undefined) { const n = npcs.find(q => q.id === m.n); if (n) hitNpc(n, clamp(+m.d || 0, 0, 200), !!m.h, them); }
     else if (m.c !== undefined) { const c = cars.find(q => q.id === m.c); if (c) carHurt(c, clamp(+m.d || 0, 0, 200)); }
   }
-  else if (m.t === 'carhit' && G.host) carHurt(G.car, clamp(+m.d || 0, 0, 300));
+  else if (m.t === 'carhit' && G.host) { const c = cars.find(q => q.id === m.cid) || G.car; if (c) carHurt(c, clamp(+m.d || 0, 0, 300)); }
   else if (m.t === 'ouch' && !G.host) { const me = G.players.find(p => !p.remote); if (me) hurtPlayer(me, clamp(+m.d || 0, 0, 100)); }
   else if (m.t === 'reset' && !G.host) { resetTo(m.cp); hideEnd(); }
   else if (m.t === 'again' && !G.host) { resetTo('A'); hideEnd(); startIntro(); }
@@ -2104,10 +2198,10 @@ function applyMe(p, m){
   if (m.sh > p.net.shots) { if (p.net.shots) remoteShotFx(p); if (G.host && !G.alarm && insideBank(p.pos)) triggerAlarm(); }
   p.net.shots = m.sh | 0;
   // the other player is driving our car: their page moves it
-  if (m.car && G.host && p.car && p.seat === 0) { const [cx, cz, h, sp, st] = m.car.map(Number); pushSnap(p.car, ts, cx, 0, cz, h, sp, st); }
+  if (m.car && G.host && p.car && p.seat === 0 && (m.cid === undefined || m.cid === p.car.id)) { const [cx, cz, h, sp, st] = m.car.map(Number); pushSnap(p.car, ts, cx, 0, cz, h, sp, st); }
 }
 function applyWorld(w){
-  const c = G.car, me = G.players.find(p => !p.remote), ts = +w.ts || 0;
+  const me = G.players.find(p => !p.remote), ts = +w.ts || 0;
   netClock(ts);
   if (w.st !== G.step) { const was = G.step; G.step = w.st; if (was === 'intro') endIntro(); else announce(w.st); }
   if (G.step === 'intro') G.dlg = w.dl | 0;
@@ -2117,25 +2211,24 @@ function applyWorld(w){
   (w.bg || []).forEach((b, i) => { G.bags[i] = !!b; bagMeshes[i].visible = !b; });
   if (w.cy && w.cy[me.idx] > G.carry[me.idx]) { toastFor(me, '+$' + fmt(BAG_CASH)); sfx.cash(); }
   if (w.cy) G.carry = [w.cy[0] | 0, w.cy[1] | 0];
-  // seats: the host decides
-  const se = w.se || [null, null];
-  for (const p of G.players) {
-    const s = se.indexOf(p.idx);
-    if (s >= 0 && (p.car !== c || p.seat !== s)) seatPlayer(p, c, s);
-    else if (s < 0 && p.car) unseatPlayer(p);
-  }
-  // our car, unless we're the one driving it
-  if (!(me.car && me.seat === 0)) { const [cx, cz, h, sp, st] = (w.car || []).map(Number); pushSnap(c, ts, cx, 0, cz, h, sp, st); }
-  c.hp = +w.car[5] || 0; if (w.car[6] && !c.wreck) carWreck(c);
-  // the other cars and the people: make, move or remove to match
-  const seenC = new Set();
+  // every car: make, move or remove to match (except the one we're driving: ours to move)
+  const seenC = new Set(), mine = me.car && me.seat === 0 ? me.car : null;
   for (const a of w.cars || []) {
-    const [id, pol, x, z, h, sp, wr, si, hp] = a; seenC.add(id);
+    const [id, model, x, z, h, sp, wr, si, hp, st] = a; seenC.add(id);
     let o = cars.find(q => q.id === id);
-    if (!o) o = makeCar(pol ? 'police' : 'traffic', x, z, h, id);
-    pushSnap(o, ts, x, 0, z, h, sp, 0); o.siren = !!si; o.hp = hp; if (wr && !o.wreck) carWreck(o);
+    if (!o) o = makeCar(String(model || 'traffic'), x, z, h, id);
+    if (o !== mine) pushSnap(o, ts, x, 0, z, h, sp, st || 0);
+    o.siren = !!si; o.hp = hp; if (wr && !o.wreck) carWreck(o);
   }
-  for (const o of cars.slice()) if (o !== c && !seenC.has(o.id)) removeCar(o);
+  for (const o of cars.slice()) if (!seenC.has(o.id) && o !== mine) removeCar(o);
+  G.car = cars.find(q => q.id === w.gc) || G.car;
+  // seats: the host decides
+  G.players.forEach((p, i) => {
+    const s = (w.ps || [])[i], c = s ? cars.find(q => q.id === s[0]) : null;
+    if (c && (p.car !== c || p.seat !== s[1])) seatPlayer(p, c, s[1]);
+    else if (!c && p.car) unseatPlayer(p);
+  });
+  for (const n of MODS) hook(n, 'netRead', HX, w.x || {});
   const seenN = new Set();
   for (const a of w.npcs || []) {
     const [id, ti, x, z, yaw, dead, hands, spd] = a; seenN.add(id);
@@ -2151,11 +2244,10 @@ function applyWorld(w){
 // the other page's things, where they were INTERP ms ago
 function mirrorTick(dt){
   const T = netNow();
-  const weDrive = G.car && G.players.some(p => !p.remote && p.car === G.car && p.seat === 0);
   for (const c of cars) {
-    // the host runs its own cars, except the getaway car while the other page drives it;
+    // the host runs its own cars, except one the other page is driving;
     // the other page mirrors every car but the one it's driving
-    if (G.host ? !(c === G.car && c.remote) : (c === G.car && weDrive)) continue;
+    if (!c.remote) continue;
     const q = sampleSnap(c, T); if (!q) continue;
     c.pos.set(q.x, 0, q.z); c.h = q.a; c.speed = q.sp; c.steer = q.st;
   }
@@ -2357,12 +2449,13 @@ function botThink(b, dt){
   // pick the leader up
   if (L.down) { const d = botMoveTo(b, L.pos.x, L.pos.z, 1.4); if (d < 2.4) I.actHold = true; return; }
   // get in the car with the leader
-  if (L.car && G.car && !G.car.wreck) {
-    const d = botMoveTo(b, G.car.pos.x, G.car.pos.z, 2.5);
-    if (!foe) b.yaw = Math.atan2(-(G.car.pos.x - b.pos.x), -(G.car.pos.z - b.pos.z));
-    if (d < 3.6) I.act = true;
+  if (L.car && !L.car.wreck) {
+    const lc = L.car, d = botMoveTo(b, lc.pos.x, lc.pos.z, 2.5);
+    if (!foe) b.yaw = Math.atan2(-(lc.pos.x - b.pos.x), -(lc.pos.z - b.pos.z));
+    if (d < 3.6 && carNear(b) === lc) I.act = true;
+    // can't get there (far off, or stuck): hop in anyway (sooner when far)
     S.carT = (S.carT || 0) + dt;
-    if (S.carT > 7) { S.carT = 0; enterCar(b); }
+    if (S.carT > (d > 40 ? 2.5 : 7)) { S.carT = 0; const seat = lc.seats.findIndex(q => q === null); if (seat > 0) seatPlayer(b, lc, seat); }
     return;
   }
   S.carT = 0;
@@ -2422,7 +2515,7 @@ function markerTick(){
   const S = STEPS[G.step], at = S && S.at && G.phase === 'play' ? S.at() : null;
   marker.visible = !!at;
   if (!at) return;
-  const onCar = at === G.car.pos;
+  const onCar = !!G.car && at === G.car.pos;
   marker.position.set(at.x, (onCar ? 4.2 : 3.2) + Math.sin(time * 3) * 0.25, at.z);
   marker.rotation.y = time * 1.5;
 }
@@ -2467,14 +2560,16 @@ function hudTick(p, dt){
   if (partner && partner.down && !p.down) sub = CHARS[partner.ch].name + ' is down: hold ' + keyName(p) + ' next to them';
   hset(p, 'sub', H.sub, 'text', sub);
   // stars, cash and the chase
-  const seen = G.stars > 0 && (G.host ? G.missionT - G.lastSeen < 0.6 : G.loseLeft >= LOSE_T);
-  hset(p, 'stars', H.stars, 'html', '<b>' + '★'.repeat(G.stars) + '</b>' + '★'.repeat(3 - G.stars));
+  const wh = hook('HeistPolice', 'hud', HX, p);
+  const seen = wh ? !!wh.seen : G.stars > 0 && (G.host ? G.missionT - G.lastSeen < 0.6 : G.loseLeft >= LOSE_T);
+  const st = clamp(G.stars | 0, 0, 5);
+  hset(p, 'stars', H.stars, 'html', '<b>' + '★'.repeat(st) + '</b>' + '★'.repeat(5 - st));
   hset(p, 'starsC', H.stars, 'cls', 'stars' + (seen ? ' seen' : ''));
   hset(p, 'cashH', H.cash, 'hide', !teamBags());
   hset(p, 'cash', H.cash, 'text', '$' + fmt(teamBags() * BAG_CASH));
   const left = G.host ? Math.max(0, Math.ceil(LOSE_T - (G.missionT - G.lastSeen))) : G.loseLeft;
-  hset(p, 'loseH', H.lose, 'hide', G.step !== 'lose');
-  hset(p, 'lose', H.lose, 'text', seen ? 'They can see you!' : 'Out of sight: ' + left + 's');
+  hset(p, 'loseH', H.lose, 'hide', wh ? !wh.text : G.step !== 'lose');
+  hset(p, 'lose', H.lose, 'text', wh ? wh.text || '' : seen ? 'They can see you!' : 'Out of sight: ' + left + 's');
   hset(p, 'loseC', H.lose, 'cls', 'lose' + (seen ? ' seen' : ''));
   // health, the car's health, ammo
   hset(p, 'name', H.name, 'text', CHARS[p.ch].name);
@@ -2512,24 +2607,42 @@ function hudTick(p, dt){
   drawMini(p);
 }
 // the map: the whole city drawn once, then a window of it around each player with the moving dots
-const MAP = document.createElement('canvas'); MAP.width = MAP.height = 300;
+// The world map: one canvas for the whole world at MAP_K pixels a metre (modules paint their
+// land, water and parks on it through their 'map' hook, before the roads go on top).
+const MAP_K = 0.75, MAP = document.createElement('canvas'); MAP.width = MAP.height = Math.round(WORLD_HALF * 2 * MAP_K);
 function drawCityMap(){
-  const x = MAP.getContext('2d');
-  x.fillStyle = '#4f7a3a'; x.fillRect(0, 0, 300, 300);
-  x.fillStyle = '#8a8478'; for (const bx of BLOCKS) for (const bz of BLOCKS) x.fillRect(bx - 23 + 150, bz - 23 + 150, 46, 46);
-  x.fillStyle = '#2c3036'; for (const r of ROADS) { x.fillRect(0, r - RHALF + 150, 300, RHALF * 2); x.fillRect(r - RHALF + 150, 0, RHALF * 2, 300); }
-  x.fillStyle = '#5a5550'; for (const b of boxes) if (b.y1 > 2.5 && b.x1 - b.x0 > 3) x.fillRect(b.x0 + 150, b.z0 + 150, b.x1 - b.x0, b.z1 - b.z0);
-  x.fillStyle = '#c86a3a'; x.fillRect(HOME.x0 + 150, HOME.z0 + 150, HOME.x1 - HOME.x0, HOME.z1 - HOME.z0);
-  x.fillStyle = '#d8b84a'; x.fillRect(BANK.x0 + 150, BANK.z0 + 150, BANK.x1 - BANK.x0, BANK.z1 - BANK.z0);
-  x.fillStyle = '#1f3a2a'; x.font = 'bold 14px system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('$', BANK.bx + 150, BANK.bz - 2 + 150);
+  const x = MAP.getContext('2d'), K = MAP_K, W = MAP.width;
+  x.fillStyle = '#4f7a3a'; x.fillRect(0, 0, W, W);
+  x.save(); x.translate(WORLD_HALF * K, WORLD_HALF * K); x.scale(K, K);
+  // (in here, drawing is in world metres with the origin at the middle of the world)
+  x.fillStyle = '#8a8478'; for (const bx of BLOCKS) for (const bz of BLOCKS) x.fillRect(bx - 23, bz - 23, 46, 46);
+  for (const n of MODS) hook(n, 'map', HX, x);
+  // the roads: every edge of the network
+  x.lineCap = 'round'; x.strokeStyle = '#2c3036';
+  for (const e of EDGES) { x.lineWidth = e.half * 2; x.beginPath(); x.moveTo(e.a.x, e.a.z); x.lineTo(e.b.x, e.b.z); x.stroke(); }
+  x.fillStyle = '#5a5550'; for (const b of boxes) if (b.y1 > 2.5 && b.x1 - b.x0 > 3 && !b.camOnly) x.fillRect(b.x0, b.z0, b.x1 - b.x0, b.z1 - b.z0);
+  x.fillStyle = '#c86a3a'; x.fillRect(HOME.x0, HOME.z0, HOME.x1 - HOME.x0, HOME.z1 - HOME.z0);
+  x.fillStyle = '#d8b84a'; x.fillRect(BANK.x0, BANK.z0, BANK.x1 - BANK.x0, BANK.z1 - BANK.z0);
+  x.fillStyle = '#1f3a2a'; x.font = 'bold 14px system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('$', BANK.bx, BANK.bz - 2);
+  x.restore();
 }
+// The radar: centred on the player, turned with the view (up is where you look), zooming out with speed.
 function drawMini(p){
-  const cv = p.hud.mini, x = cv.getContext('2d'), R = 75, cx = p.pos.x, cz = p.pos.z;
+  const cv = p.hud.mini, x = cv.getContext('2d'), cx = p.pos.x, cz = p.pos.z;
+  const spd = p.car ? Math.abs(p.car.speed) : 0;
+  p.miniR = damp(p.miniR || 80, 80 + clamp(spd, 0, 40) * 3.5, 1.5, 1 / 60);
+  const R = p.miniR, sc = 75 / R, yaw = viewYaw(p), cy = Math.cos(yaw), sy = Math.sin(yaw);
+  // world → radar pixels (the view's forward is up); modules draw on the radar with it
+  const toPx = (wx, wz) => { const dx = wx - cx, dz = wz - cz; return [75 + (dx * cy - dz * sy) * sc, 75 + (dx * sy + dz * cy) * sc]; };
   x.clearRect(0, 0, 150, 150);
   x.save(); x.beginPath(); x.arc(75, 75, 75, 0, TAU); x.clip();
-  x.drawImage(MAP, cx + 150 - R, cz + 150 - R, R * 2, R * 2, 0, 0, 150, 150);
+  x.fillStyle = '#4f7a3a'; x.fillRect(0, 0, 150, 150);
+  x.save(); x.translate(75, 75); x.rotate(-yaw); x.scale(sc, sc); x.translate(-cx, -cz);
+  x.drawImage(MAP, -WORLD_HALF, -WORLD_HALF, WORLD_HALF * 2, WORLD_HALF * 2);
+  x.restore();
+  for (const n of MODS) hook(n, 'minimap', HX, x, toPx, p, R);
   const dot = (wx, wz, col, r, clampEdge) => {
-    let px = wx - cx + 75, pz = wz - cz + 75;
+    let [px, pz] = toPx(wx, wz);
     const dx = px - 75, dz = pz - 75, d = Math.hypot(dx, dz);
     if (d > 70) { if (!clampEdge) return; px = 75 + dx / d * 68; pz = 75 + dz / d * 68; }
     x.fillStyle = col; x.beginPath(); x.arc(px, pz, r, 0, TAU); x.fill();
@@ -2540,9 +2653,8 @@ function drawMini(p){
   const S = STEPS[G.step], at = S && S.at ? S.at() : null;
   if (at) { dot(at.x, at.z, '#000', 6, true); dot(at.x, at.z, '#ffd23f', 4.5, true); }
   for (const q of G.players) if (q !== p) dot(q.pos.x, q.pos.z, PALS[q.idx].css, 4, true);
-  // you: an arrow pointing where you look
-  const yaw = viewYaw(p);
-  x.translate(75, 75); x.rotate(-yaw); x.fillStyle = '#fff'; x.beginPath(); x.moveTo(0, -8); x.lineTo(5.5, 6); x.lineTo(0, 3); x.lineTo(-5.5, 6); x.closePath(); x.fill();
+  // you: an arrow (the radar turns with you, so it always points up)
+  x.translate(75, 75); x.fillStyle = '#fff'; x.beginPath(); x.moveTo(0, -8); x.lineTo(5.5, 6); x.lineTo(0, 3); x.lineTo(-5.5, 6); x.closePath(); x.fill();
   x.restore();
 }
 
@@ -2558,13 +2670,32 @@ function layoutViews(){
   });
 }
 const camHideP = new V3();
+// a roof (and the ceiling under it) only disappears for a camera inside the building and above the ceiling
+function roofVis(cp){
+  for (const r of roofs) {
+    const vis = !(insideBox(r, cp) && cp.y > (r.ceil || 0) - 0.05);
+    for (const m of r.meshes) m.visible = vis;
+    if (r.ceilMesh) r.ceilMesh.visible = vis;
+  }
+}
+// ceilings: a flat plane under each roof that the camera stays below (a camera-only collider)
+function addCeilings(){
+  for (const [B, h] of [[HOME, 3.2], [BANK, 6.25]]) {
+    const r = roofs.find(q => q.x0 === B.x0 && q.z0 === B.z0); if (!r) continue;
+    r.ceil = h;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(B.x1 - B.x0, B.z1 - B.z0), M(B === HOME ? 0xf2e6d4 : 0xf4efe4));
+    m.rotation.x = Math.PI / 2; m.position.set((B.x0 + B.x1) / 2, h - 0.02, (B.z0 + B.z1) / 2); m.receiveShadow = true;
+    scene.add(m); r.ceilMesh = m;
+    const b = addBox(B.x0, B.x1, B.z0, B.z1, h + 0.4, h - 0.02); b.camOnly = true;
+  }
+}
 function render(){
   const W = window.innerWidth, H = window.innerHeight;
   $('views').hidden = G.step === 'intro' || !!(HX.cine && HX.cine.hideHud);
   // a cutscene: its own camera, full screen
   if (HX.cine && HX.cine.camera && G.phase !== 'menu') {
     const cam = HX.cine.camera; cam.aspect = W / H; cam.updateProjectionMatrix();
-    roofs.forEach(r => r.meshes.forEach(m => { m.visible = !insideBox(r, cam.position); }));
+    roofVis(cam.position);
     sky.position.copy(cam.position);
     // a character the camera is right up against would fill the frame: leave them out of this frame
     const hidden = [];
@@ -2580,23 +2711,33 @@ function render(){
   }
   renderer.setViewport(0, 0, W, H);
   if (G.phase === 'menu' || !G.views.length) { menuCam.aspect = W / H; menuCam.updateProjectionMatrix(); roofs.forEach(r => r.meshes.forEach(m => { m.visible = true; })); renderer.render(scene, menuCam); return; }
-  if (G.step === 'intro') { introCam.aspect = W / H; introCam.updateProjectionMatrix(); roofs.forEach(r => r.meshes.forEach(m => { m.visible = !insideBox(r, introCam.position); })); renderer.render(scene, introCam); return; }
+  if (G.step === 'intro') { introCam.aspect = W / H; introCam.updateProjectionMatrix(); roofVis(introCam.position); renderer.render(scene, introCam); return; }
   renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
   renderer.setScissorTest(true);
   for (const v of G.views) {
     const [x, y, w, h] = v.rect, p = v.p;
     p.cam.aspect = w / h; p.cam.updateProjectionMatrix();
     // inside a building, its roof is hidden from your view
-    for (const r of roofs) { const vis = !insideBox(r, p.pos) && !insideBox(r, p.cam.position); r.meshes.forEach(m => { m.visible = vis; }); }
+    roofVis(p.cam.position);
     sky.position.copy(p.cam.position);
     renderer.setViewport(x, H - y - h, w, h); renderer.setScissor(x, H - y - h, w, h);
     renderer.render(scene, p.cam);
   }
   renderer.setScissorTest(false); renderer.shadowMap.autoUpdate = true;
 }
+// The shadow map follows the action, but only in whole shadow-map pixels (in the light's own frame):
+// sliding it smoothly makes every shadow edge crawl and shimmer as the camera moves.
+const sunN = new V3(), sunR = new V3(), sunU = new V3(), sunC = new V3(), UPV = new V3(0, 1, 0);
 function sunFollow(){
   const f = HX.cine && HX.cine.camera ? HX.cine.camera.position : G.views.length ? G.views[0].p.pos : G.step === 'intro' ? HOME.couch[0] : menuCam.position;
-  sun.position.set(f.x + SUN_OFF.x, SUN_OFF.y, f.z + SUN_OFF.z); sun.target.position.set(f.x, 0, f.z); sun.target.updateMatrixWorld();
+  sunN.copy(SUN_OFF).normalize();
+  sunR.crossVectors(UPV, sunN); if (sunR.lengthSq() < 1e-6) sunR.set(1, 0, 0); sunR.normalize();
+  sunU.crossVectors(sunN, sunR).normalize();
+  const sc = sun.shadow.camera, ts = (sc.right - sc.left) / sun.shadow.mapSize.x;
+  sunC.set(f.x, 0, f.z);
+  const u = sunC.dot(sunR), v = sunC.dot(sunU);
+  sunC.addScaledVector(sunR, Math.round(u / ts) * ts - u).addScaledVector(sunU, Math.round(v / ts) * ts - v);
+  sun.position.copy(sunC).add(SUN_OFF); sun.target.position.copy(sunC); sun.target.updateMatrixWorld();
 }
 
 // ---------------------------------------------------------------- menus
@@ -2815,22 +2956,26 @@ function gameTick(dt){
     gunTick(p, dt);
     if (p.in.fire && p.cd <= 0 && canShoot(p)) playerShoot(p);
   }
-  // the getaway car: whoever drives it on this page moves it; parked when nobody's at the wheel
-  const c = G.car;
-  const driver = c.seats[0] !== null ? G.players[c.seats[0]] : null;
-  if (c.remote !== !!(driver && driver.remote)) { c.remote = !!(driver && driver.remote); c.snaps = null; }
-  if (driver && !driver.remote) driveCar(c, driver.down ? 0 : driver.in.thr, driver.down ? 0 : driver.in.steer, driver.down || driver.in.hand, dt);
-  else if (!driver && G.host) driveCar(c, 0, 0, true, dt);
+  // every vehicle with a player at the wheel: that player's page moves it. On the host, an empty
+  // one with no AI rolls to a stop. c.remote: another page moves this car (don't push it here).
+  for (const c of cars) {
+    const driver = c.seats[0] !== null && c.seats[0] !== undefined ? G.players[c.seats[0]] : null;
+    const remote = G.host ? !!(driver && driver.remote) : !(driver && !driver.remote);
+    if (c.remote !== remote) { c.remote = remote; c.snaps = null; }
+    if (driver && !driver.remote) VEH.drive(c, driver.down ? 0 : driver.in.thr, driver.down ? 0 : driver.in.steer, driver.down || driver.in.hand, dt);
+    else if (!driver && G.host && !c.ai) VEH.drive(c, 0, 0, true, dt);
+  }
   if (G.host) {
     // a cutscene can hold the world still (nobody shoots you while the camera is elsewhere)
     if (!(HX.cine && HX.cine.freezeWorld)) {
       for (const n of npcs.slice()) npcThink(n, dt);
-      policeTick(dt);
+      POL.tick(dt);
       for (const o of cars) if (o.ai && o.ai.mode === 'traffic') trafficDrive(o, dt);
+      VEH.populate(dt);
     }
-    carsVsCars();
+    VEH.collide(dt);
     missionTick(dt);
-  } else { mirrorTick(dt); carsVsCars(); }
+  } else { mirrorTick(dt); VEH.collide(dt); }
   if (G.host) mirrorTick(dt);
   for (const o of cars) carVisual(o, dt);
   seatFollow();
@@ -2839,12 +2984,13 @@ function gameTick(dt){
   for (const p of G.players) playerAnimate(p, dt);
   markerTick();
   // sounds: the engine for whoever's in the car, sirens when police are close
-  engineSound(c.speed, G.players.some(p => isLocal(p) && p.car === c));
+  // (the engine of whatever a local player is riding in)
+  { const lp = G.players.find(p => isLocal(p) && p.car); engineSound(lp ? lp.car.speed : 0, !!lp); }
   sirenT -= dt;
   if (sirenT <= 0) { sirenT = 0.95; if (cars.some(o => o.siren && !o.wreck && nearAnyView(o.pos, 55))) sfx.siren(); }
   netTick();
   document.body.classList.toggle('driving', G.players.some(p => isLocal(p) && !!p.car));
-  document.body.classList.toggle('passenger', G.players.some(p => isLocal(p) && p.car && p.seat === 1));
+  document.body.classList.toggle('passenger', G.players.some(p => isLocal(p) && p.car && p.seat > 0));
 }
 function menuTick(dt){
   menuAng += dt * 0.05;
@@ -2886,6 +3032,10 @@ const HX = window.HX = {
   M, MU, mk, GEO, lin, addBox, boxes, roofs, plane, solid, wall, textTex, windowTex, tree, building, streetLamp,
   rr: (a, b) => rr(a, b), rpick: (a) => rpick(a), rnd: () => rng(), clamp, rand, pick, damp, angLerp, wrapAng, TAU, fmt,
   ROADS, RHALF, EDGE, BLOCKS, NODES, nodeAt, nbrs, route, HOME, BANK, SEATS, CC, CR, isTouch,
+  WORLD_HALF, roads: { net: ROADNET, nodes: NODES, edges: EDGES, addNode, link: linkNodes, addPath, nearestNode, nearestRoad, edgeOf, route },
+  VEH, POL, makeCar, removeCar, carHurt, carWreck, carFwd, driveCar, carHitWorld, carsVsCars, bodyVsCars, bump, seatPlayer, unseatPlayer, carNear,
+  makeNpc, removeNpc, hitNpc, hurtPlayer, unloadCops, copsSee, aiSteer, aiFollow, trafficDrive, spawnTraffic, rayCar, castShot, toastFor, nearAnyView, boxesNear,
+  MAP, MAP_K, drawCityMap, LOSE_T, PROMPTS, STEPS, setStep, triggerAlarm, crewFocus, foeOf, spawnPolice, policeDrive, policeTick,
   quality: isTouch ? 'low' : 'high',
   buildCritter, CHARS, PALS, holdGun, makeAcorn, AG, acornMats, WEAPONS,
   sfx, tone, noise, AC, initAudio, emit, burst, tracer,
@@ -2908,6 +3058,7 @@ HX.netSend = netSend;
 for (const n of MODS) hook(n, 'init', HX);
 
 buildCity();
+addCeilings();
 drawCityMap();
 for (const n of MODS) hook(n, 'ready', HX);
 resize();

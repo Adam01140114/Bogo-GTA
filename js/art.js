@@ -171,7 +171,10 @@ function apply(HX, dt){
   const useSun = A.sunDir.y > -0.035;
   const src = useSun ? A.sunDir : A.moonDir;
   A.lightDir.set(src.x, Math.max(src.y, 0.5), src.z).normalize();
-  HX.SUN_OFF.copy(A.lightDir).multiplyScalar(80);
+  // the shadow direction moves in small steps, not every frame (a slowly turning shadow map shimmers)
+  if (!A.shadowDir) A.shadowDir = A.lightDir.clone();
+  if (A.shadowDir.angleTo(A.lightDir) > 0.006) A.shadowDir.copy(A.lightDir);
+  HX.SUN_OFF.copy(A.shadowDir).multiplyScalar(80);
   const sun = HX.sun;
   if (useSun) { sun.color.copy(S.sun); sun.intensity = S.si * sunUp; }
   else { sun.color.copy(A.moonCol); sun.intensity = MOON_I * moonUp; }

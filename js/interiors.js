@@ -1057,7 +1057,7 @@ function buildBank(HX){
   }
   // ---------------- the lobby
   b.box(78.2, 91.7, 0, 0.05, -41.8, -22.2, 0x8a7a62);
-  const floorM = new THREE.Mesh(new THREE.PlaneGeometry(13.5, 19.6), MAT.floor); floorM.rotation.x = -PI / 2; floorM.position.set(84.95, 0.052, -32); floorM.receiveShadow = true;
+  const floorM = new THREE.Mesh(new THREE.PlaneGeometry(13.5, 19.6), MAT.floor); floorM.rotation.x = -PI / 2; floorM.position.set(84.95, 0.064, -32); floorM.receiveShadow = true;
   floorM.matrixAutoUpdate = false; floorM.updateMatrix(); HX.scene.add(floorM);
   // wall finishes: dark wood wainscot, a brass rail, cream walls, a white crown moulding
   const lobbySkin = (W, u0, u1, d) => {
