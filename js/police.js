@@ -687,19 +687,25 @@ function blocksTick(dt){
 function placeBlock(strip){
   const f = S.focus, sp = hyp(S.fvel.x, S.fvel.z); if (sp < 1) return false;
   const dx0 = S.fvel.x / sp, dz0 = S.fvel.z / sp;
-  let best = null, bs = Infinity;
+  // nodes on the road ahead, best first; the first one with a stretch of road leading back towards them
+  // (a side road's node can score best and have no such link: try the next)
+  const cands = [];
   for (const n of HX.roads.nodes) {
     if (!n.links.length) continue;
     const dx = n.x - f.x, dz = n.z - f.z, d = hyp(dx, dz);
     if (d < 120 || d > 240) continue;
     const cos = (dx * dx0 + dz * dz0) / d; if (cos < 0.9) continue;
-    const sc = d * (1.4 - cos); if (sc < bs) { bs = sc; best = n; }
+    cands.push([d * (1.4 - cos), n]);
+  }
+  cands.sort((a, b) => a[0] - b[0]);
+  let best = null, L = null;
+  for (const [, n] of cands.slice(0, 12)) {
+    let bd = 0.6, l2 = null;
+    for (const l of n.links) { const m = l.n, len = hyp(m.x - n.x, m.z - n.z) || 1, ux = (m.x - n.x) / len, uz = (m.z - n.z) / len, back = -(ux * dx0 + uz * dz0); if (back > bd) { bd = back; l2 = { m, ux, uz, len, e: l.e }; } }
+    // (the world's roads have a node every ~15 m, the town's every 60: any link along the road will do)
+    if (l2 && l2.len >= 8) { best = n; L = l2; break; }
   }
   if (!best) return false;
-  // on the road leading back towards them
-  let L = null, bd = 0.6;
-  for (const l of best.links) { const m = l.n, len = hyp(m.x - best.x, m.z - best.z) || 1, ux = (m.x - best.x) / len, uz = (m.z - best.z) / len, back = -(ux * dx0 + uz * dz0); if (back > bd) { bd = back; L = { m, ux, uz, len, e: l.e }; } }
-  if (!L || L.len < 26) return false;
   const off = Math.min(14, L.len * 0.3), cx = best.x + L.ux * off, cz = best.z + L.uz * off;
   const half = L.e && L.e.half || 7, wx = -L.uz, wz = L.ux;
   // clear the spot of traffic first
@@ -1176,10 +1182,11 @@ function minimap(HX_, x, toPx, p, R){
     if (hyp(px - 75, py - 75) > 75) continue;
     const mode = c.ai && c.ai.mode;
     if (mode !== 'block' && (G.stars > 0 || c.kind === 'patrol')) {
-      const rr = 92 * sc, a0 = -c.h - Math.PI / 2;   // world angle of the car's forward in (x, z)
+      const vr = c.kind === 'patrol' ? CAR_VIS[1] : CAR_VIS[Math.max(1, G.stars)];   // what it really sees (canSee)
+      const rr = vr * sc, a0 = -c.h - Math.PI / 2;   // world angle of the car's forward in (x, z)
       x.fillStyle = c.kind === 'patrol' ? 'rgba(160,190,255,.13)' : 'rgba(255,255,255,.11)';
       x.beginPath(); x.moveTo(px, py);
-      for (let k = 0; k <= 6; k++) { const a = a0 - 1.22 + k * 2.44 / 6; const [qx, qy] = toPx(c.pos.x + Math.cos(a) * 92, c.pos.z + Math.sin(a) * 92); x.lineTo(qx, qy); }
+      for (let k = 0; k <= 6; k++) { const a = a0 - 1.22 + k * 2.44 / 6; const [qx, qy] = toPx(c.pos.x + Math.cos(a) * vr, c.pos.z + Math.sin(a) * vr); x.lineTo(qx, qy); }
       x.closePath(); x.fill();
       void rr;
     }
