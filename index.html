@@ -218,7 +218,8 @@ body.driving.passenger #tReload,body.driving.passenger #tSwap{display:block}
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="/socket.io/socket.io.js"></script>
+<!-- online play needs the game server (server.js); a static host like GitHub Pages has none: don't ask it for socket.io -->
+<script>if (!/\.github\.io$/.test(location.hostname)) document.write('<script src="/socket.io/socket.io.js"><\/script>');</script>
 <script src="js/art.js"></script>
 <script src="js/city.js"></script>
 <script src="js/interiors.js"></script>
