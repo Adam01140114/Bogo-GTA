@@ -107,7 +107,7 @@ const BANK = { lot: [70.5, -32], door: [77, -32], teller: [89.3, -34], vault: [9
     await until(() => window.HX.G.step === 'stash', 10000, 'step stash');
     await noCine();
     await ap('act'); await until(() => !window.HX.G.players[0].car, 4000, 'getting out at home');
-    r = await ap('walkPath', [[-85, 74], [-85, 79], [-94.2, 79.5], [-94.2, 84], [HOME.safe[0] - 0.6, HOME.safe[1] - 0.8]], { sprint: false, stop: 0.6 });
+    r = await ap('walkPath', [[-81.2, 71], [-85, 74], [-85, 79], [-94.2, 79.5], [-94.2, 84], [HOME.safe[0] - 0.6, HOME.safe[1] - 0.8]], { sprint: false, stop: 0.6 });     // round the parked car's nose
     if (!r.ok) await fail('walk to the safe: ' + JSON.stringify(r));
     await ap('act');
     await until(() => window.HX.G.phase === 'done', 8000, 'mission done');

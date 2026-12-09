@@ -34,16 +34,20 @@ async function start(opts = {}) {
   const args = [`--window-size=${opts.w || 1280},${opts.h || 720}`, '--autoplay-policy=no-user-gesture-required', '--mute-audio',
     ...(soft ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist']),
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
-  const browser = await puppeteer.launch({ executablePath: CHROME, headless: process.env.HEADFUL ? false : 'new', args, protocolTimeout: 600000 });
-  const t = { port, server, browser, base: `http://127.0.0.1:${port}`, errors: [], pages: [] };
+  const launch = () => puppeteer.launch({ executablePath: CHROME, headless: process.env.HEADFUL ? false : 'new', args, protocolTimeout: 600000 });
+  const browser = await launch();
+  const t = { port, server, browser, base: `http://127.0.0.1:${port}`, errors: [], pages: [], more: [] };
+  // another browser on the same server (online play: one page each, like two computers)
+  t.second = async (o = {}) => { const b = await launch(); t.more.push(b); return openPage(Object.assign({}, t, { browser: b, pages: t.pages }), o); };
   t.page = await openPage(t, opts);
-  t.close = async () => { try { await browser.close(); } catch {} try { server.kill(); } catch {} };
+  t.close = async () => { for (const b of [browser, ...t.more]) { try { await b.close(); } catch {} } try { server.kill(); } catch {} };
   return t;
 }
 
 async function openPage(t, opts = {}) {
   const page = await t.browser.newPage();
-  await page.setViewport({ width: opts.w || 1280, height: opts.h || 720 });
+  if (opts.device) await page.emulate(puppeteer.KnownDevices[opts.device]);    // e.g. 'iPhone 13': touch, so the game picks quality 'low'
+  else await page.setViewport({ width: opts.w || 1280, height: opts.h || 720 });
   if (opts.autopilot !== false) await page.evaluateOnNewDocument(require('fs').readFileSync(path.join(__dirname, 'autopilot.js'), 'utf8'));
   const label = 'p' + t.pages.length;
   page.on('pageerror', (e) => t.errors.push(`${label} PAGEERR ${e.message}`));
