@@ -225,6 +225,9 @@ body.driving.passenger #tReload,body.driving.passenger #tSwap{display:block}
 <script src="js/characters.js"></script>
 <script src="js/life.js"></script>
 <script src="js/cinema.js"></script>
+<script src="js/world.js"></script>
+<script src="js/vehicles.js"></script>
+<script src="js/police.js"></script>
 <script>
 (() => {
 const $ = (id) => document.getElementById(id);
@@ -1701,7 +1704,8 @@ function hitNpc(n, d, head, by){
   if (n.dead) return;
   n.hp -= d; n.hostile = true; n.pop = 0.12;
   if (n.type === 'guard' && !G.alarm) triggerAlarm();
-  if (n.hp <= 0) { n.dead = true; n.deadT = 0; G.kills++; }
+  HX.fire('npchit', { npc: n, by, dmg: d });
+  if (n.hp <= 0) { n.dead = true; n.deadT = 0; G.kills++; HX.fire('npcdown', { npc: n, by }); }
 }
 // the nearest player a cop can go after (not one who's down)
 function foeOf(pos){
@@ -3050,7 +3054,7 @@ const HX = window.HX = {
   // traffic lights: the city module sets this to (nodeI, nodeJ, axis 'x' or 'z') => true when that way may go
   signal: null
 };
-const MODS = ['HeistArt', 'HeistCity', 'HeistInteriors', 'HeistCars', 'HeistChars', 'HeistLife', 'HeistCinema'];
+const MODS = ['HeistArt', 'HeistWorld', 'HeistCity', 'HeistInteriors', 'HeistCars', 'HeistVehicles', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistCinema'];
 const mod = (name) => (window[name] && typeof window[name] === 'object') ? window[name] : null;
 // call a module's hook if it has one (a broken module must never stop the game)
 function hook(name, fn, ...args){ const m = mod(name); if (!m || typeof m[fn] !== 'function') return undefined; try { return m[fn](...args); } catch (e) { console.error(name + '.' + fn, e); return undefined; } }
