@@ -26,6 +26,8 @@ app.get(['/', '/index.html'], (req, res) => {
     res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(path.join(__dirname, 'index.html'));
 });
+// the game's modules (js/art.js, js/city.js...) and nothing else from this folder
+app.use('/js', express.static(path.join(__dirname, 'js'), { maxAge: 0 }));
 app.get('/health', (req, res) => res.send('ok'));
 
 /** room code -> [socket id of the room's maker, socket id of the one who joined] */

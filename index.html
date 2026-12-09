@@ -218,6 +218,13 @@ body.driving.passenger #tReload,body.driving.passenger #tSwap{display:block}
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="/socket.io/socket.io.js"></script>
+<script src="js/art.js"></script>
+<script src="js/city.js"></script>
+<script src="js/interiors.js"></script>
+<script src="js/cars.js"></script>
+<script src="js/characters.js"></script>
+<script src="js/life.js"></script>
+<script src="js/cinema.js"></script>
 <script>
 (() => {
 const $ = (id) => document.getElementById(id);
@@ -977,6 +984,11 @@ function streetLamp(x, z){
 }
 
 function buildCity(){
+  if (mod('HeistCity') && typeof HeistCity.build === 'function') {
+    hook('HeistCity', 'build', HX);
+    buildHouse(); buildBank();
+    return;
+  }
   plane(-200, 200, -200, 200, 0, CITY.grass);
   // roads, with dashed centre lines between the crossings
   for (const r of ROADS) {
@@ -1035,6 +1047,7 @@ function wall(x0, z0, x1, z1, h, mat){
 }
 let safeMesh = null;
 function buildHouse(){
+  if (mod('HeistInteriors') && typeof HeistInteriors.buildHouse === 'function') return hook('HeistInteriors', 'buildHouse', HX);
   const H = HOME, h = 3.2, side = M(0xe8dcc0), inner = M(0xf4ead6), wood = M(0x9a6a3e), roofM = M(0x7a3b2c);
   plane(H.bx - 20, H.bx + 20, H.bz - 20, H.bz + 20, 0.035, CITY.grass);
   plane(-88, -80, 60, 76, 0.04, M(0xa8a39a));                  // the driveway
@@ -1073,6 +1086,7 @@ function buildHouse(){
 let vaultPivot = null, vaultBox = null;
 const bagMeshes = [];
 function buildBank(){
+  if (mod('HeistInteriors') && typeof HeistInteriors.buildBank === 'function') return hook('HeistInteriors', 'buildBank', HX);
   const B = BANK, h = 6, stone = M(0xd8d2c4), marble = M(0xe8e4dc), wood = M(0x7a4a2a), gold = new THREE.MeshStandardMaterial({ color: lin(0xffcf3a), emissive: lin(0xb07a00), emissiveIntensity: 0.4, metalness: 0.6, roughness: 0.3 });
   plane(B.bx - 23, B.bx + 23, B.bz - 23, B.bz + 23, 0.035, M(0xc9c3b6));
   plane(B.x0, B.x1, B.z0, B.z1, 0.05, marble);
@@ -1113,6 +1127,7 @@ function buildBank(){
   plane(68, 73, -35, -29, 0.045, M(0x58606a));
 }
 function setVault(open){
+  if (HX.vault && HX.vault.set) { HX.vault.set(!!open); return; }
   vaultBox.off = !!open;
   vaultPivot.rotation.y = open ? 1.75 : 0;
 }
@@ -1140,6 +1155,7 @@ function route(x, z, tx, tz){
 // the police have black-and-whites with lights on top; traffic is ordinary sedans.
 const SEATS = [new V3(-0.45, 0.42, 0.3), new V3(0.45, 0.42, 0.3)];
 function buildCar(kind){
+  if (mod('HeistCars') && typeof HeistCars.build === 'function') { const v = hook('HeistCars', 'build', kind, HX); if (v) return v; }
   const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
   const paint = kind === 'police' ? M(0xf4f4f0) : kind === 'getaway' ? M(0xc8322a, { roughness: 0.35, metalness: 0.3 }) : M(pick([0x2f6fd0, 0x3fae5a, 0xe0a81c, 0x8a8f99, 0x6b3fa0, 0x2a8a8a]));
   const dark = M(0x1c1e22), glass = M(0x2a3a4a, { roughness: 0.15, metalness: 0.4 }), chrome = M(0xc8ccd2, { metalness: 0.7, roughness: 0.3 });
@@ -1285,12 +1301,14 @@ function carWreck(c){
   cpt.set(c.pos.x, 1, c.pos.z);
   burst(cpt, 40, [0xffd27a, 0xff8a3c, 0x55585f, 0x222222], 9, 0.14, 1.1, -10, 0.8);
   if (nearAnyView(c.pos, 90)) sfx.boom();
+  HX.fire('boom', { pos: c.pos });
   // the blast knocks down whoever is close
   if (G.host) for (const n of npcs) if (!n.dead && n.pos.distanceTo(c.pos) < 5) hitNpc(n, 80, false, null);
 }
 const smokeV = new V3();
 function carVisual(c, dt){
   const v = c.v;
+  if (v.update) { try { v.update(c, dt); } catch (e) { console.warn('car update', e); v.update = null; } }
   for (let k = 0; k < 4; k++) { const w = v.wheels[k]; w.children[0].rotation.x -= c.speed * dt / 0.38; if (k < 2) w.rotation.y = -c.steer * 0.45; }
   c.hitT = Math.max(0, c.hitT - dt);
   if (v.red && !c.wreck) {
@@ -1356,6 +1374,7 @@ const blankInput = () => ({ mx: 0, my: 0, fire: false, jump: false, act: false, 
 // 'bot' (the AI partner) or 'remote' (online: the other page's player)
 function makePlayer(idx, ch, ctrl, padIdx){
   const m = buildCritter(CHARS[ch].id, PALS[idx]); scene.add(m.group); holdGun(m, CARRY[0]);
+  hook('HeistChars', 'decorate', m, { kind: CHARS[ch].id, role: 'crew', idx });
   const fl = new THREE.Sprite(flashMat); fl.scale.set(0.8, 0.8, 1); fl.visible = false; m.muzzles[CARRY[0]].add(fl);
   const sack = mk(GEO.ball, M(0xb8a070), 0, 0.85, 0.42, m.body); sack.scale.set(0.3, 0.34, 0.26); sack.visible = false;
   return {
@@ -1464,6 +1483,7 @@ function playerShoot(p){
     else burst(hitP, 4, [0xbab9ad, 0x86857a, 0xffe9a8], 3, 0.05, 0.35, -14, 0.3);
   }
   agg.forEach((g, n) => shootNpc(p, n, g.d, g.head, g.pt));
+  HX.fire('shot', { pos: p.pos, by: p });
   p.flT = 0.05; flashMat.rotation = rand(0, TAU);
   if (isLocal(p) || nearAnyView(p.pos, 50)) sfx.shoot(w.id);
   if (!p.bot && w.id === 'shotgun') p.pitch = clamp(p.pitch + 0.015, PMIN, PMAX);
@@ -1499,6 +1519,7 @@ function hurtPlayer(p, d, from){
   if (p.car) { carHurt(p.car, d * 0.6); d *= 0.5; }
   if (p.bot) d *= 0.5;
   p.hp -= d; p.hurtT = 1;
+  HX.fire('hurt', { p });
   if (isLocal(p)) { sfx.hurt(); padRumble(p, d >= 15 ? 1 : 0.5); }
   if (p.hp <= 0) { p.hp = 0; downPlayer(p); }
 }
@@ -1566,6 +1587,7 @@ const NPC = {
 const NPC_TYPES = ['cop', 'guard', 'teller'];
 function makeNpc(type, x, z, yaw, id){
   const D = NPC[type], m = buildCritter(D.kind, PALS[D.pal]); scene.add(m.group); holdGun(m, 0);
+  hook('HeistChars', 'decorate', m, { kind: D.kind, role: type });
   if (D.cap) {
     mk(GEO.cyl, M(D.cap), 0, 0.27, 0, m.head).scale.set(0.3, 0.16, 0.3);
     mk(GEO.cyl, M(0x111318), 0, 0.2, -0.13, m.head).scale.set(0.25, 0.03, 0.32);
@@ -1626,6 +1648,7 @@ function npcFire(n, T, d){
   const moving = T.car ? Math.abs(T.car.speed) / 30 : Math.hypot(T.vel.x, T.vel.z) / 10;
   const hit = Math.random() < clamp(0.6 - d * 0.011 - moving * 0.3, 0.1, 0.6);
   npcShotFx(n, T, hit);
+  HX.fire('shot', { pos: n.pos, by: n });
   if (G.net) G.shotLog.push([n.id, T.idx, hit ? 1 : 0]);
   if (hit) hurtPlayer(T, NPC[n.type].dmg, n.pos);
 }
@@ -1662,6 +1685,7 @@ function animateCritter(m, a, spd, air, pitch, recoil, reloadFrac, dt){
   m.gunRig.rotation.x = clamp(pitch, -0.5, 0.7) * 0.8 + rec * 0.3 - rk * 0.9;
   m.gunRig.rotation.z = rk * 0.6; m.gunRig.position.z = -0.32 + rec * 0.12;
   syncOff(m); flapWings(m, air);
+  hook('HeistChars', 'animate', m, a, { spd, air, pitch, dt });
 }
 function playerAnimate(p, dt){
   const m = p.m;
@@ -1781,6 +1805,11 @@ function trafficDrive(c, dt){
   const check = (x, z) => { const rx = x - c.pos.x, rz = z - c.pos.z, ahead = rx * cfw.x + rz * cfw.z, side = Math.abs(rx * cfw.z - rz * cfw.x); if (ahead > 1 && ahead < 9 && side < 2.4) block = true; };
   for (const o of cars) if (o !== c) check(o.pos.x, o.pos.z);
   for (const p of G.players) if (!p.car) check(p.pos.x, p.pos.z);
+  // a red light at the crossing ahead: stop at the line (not once already in the crossing)
+  if (HX.signal) {
+    const dn = Math.hypot(ai.next.x - c.pos.x, ai.next.z - c.pos.z);
+    if (dn < 17 && dn > 9.5 && !HX.signal(ai.next.i, ai.next.j, ux ? 'x' : 'z')) block = true;
+  }
   const s = aiSteer(c, tx, tz, block ? 0 : 11);
   driveCar(c, block ? 0 : s.thr, s.steer, block, dt);
 }
@@ -1809,6 +1838,8 @@ function setStep(s){
   announce(s);
 }
 function announce(s){
+  HX.fire('step', s);
+  if (s === 'escape') HX.fire('vault');
   if (s === 'intro' || s === 'done') return;
   for (const p of G.players) if (isLocal(p)) toastFor(p, STEPS[s].obj(), s === 'lose' ? 'Stay out of sight for ' + LOSE_T + ' seconds' : s === 'vault' ? 'Hold the act button by the vault door: faster together' : '');
   sfx.wave();
@@ -1817,7 +1848,7 @@ function triggerAlarm(){
   if (G.alarm) return;
   G.alarm = true; G.stars = 3; G.policeT = 16; G.lastKnown.copy(BANK.door); G.lastSeen = G.missionT;
   for (const n of npcs) if (n.type === 'guard') n.hostile = true;
-  sfx.alarm();
+  sfx.alarm(); HX.fire('alarm');
   for (const p of G.players) if (isLocal(p)) toastFor(p, 'The alarm is ringing!', 'The cops are on their way');
   if (G.step === 'holdup' || G.step === 'enter') setStep('vault');
 }
@@ -1881,7 +1912,12 @@ function failMission(why){
 function finishMission(){
   if (G.phase !== 'play') return;
   G.phase = 'done'; G.step = 'done'; sfx.win();
-  showEnd();
+  missionEnd();
+}
+function missionEnd(){
+  HX.fire('done');
+  if (mod('HeistCinema') && typeof HeistCinema.finale === 'function') hook('HeistCinema', 'finale', HX, showEnd);
+  else showEnd();
 }
 
 // ---------------------------------------------------------------- checkpoints
@@ -1936,6 +1972,9 @@ const introCam = new THREE.PerspectiveCamera(50, 1, 0.1, 500);
 function startIntro(){
   G.step = 'intro'; G.dlg = 0; G.dlgT = 0;
   for (const p of G.players) p.toasts.length = 0;
+  HX.fire('start');
+  if (mod('HeistCinema') && typeof HeistCinema.intro === 'function') { G.cineIntro = true; hook('HeistCinema', 'intro', HX, endIntro); return; }
+  G.cineIntro = false;
   G.players.forEach((p, i) => { p.pos.copy(HOME.couch[i]); p.yaw = 0; });
   $('dialog').hidden = false; $('letterbox').hidden = false;
   showLine();
@@ -1946,6 +1985,7 @@ function showLine(){
   $('dlgHint').textContent = (isTouch ? 'Tap' : 'Click, Space or A') + ' for the next line';
 }
 function introTick(dt, advance){
+  if (G.cineIntro) { hook('HeistCinema', 'introTick', HX, dt, advance); return; }
   G.dlgT += dt;
   if (G.host && (advance || G.dlgT > 3.6)) { G.dlg++; G.dlgT = 0; if (G.dlg >= LINES.length) { endIntro(); return; } }
   showLine();
@@ -1959,6 +1999,7 @@ function introTick(dt, advance){
   introCam.position.set(-91, 1.75, 77.3); introCam.lookAt(-91, 1.05, 81);
 }
 function endIntro(){
+  if (G.step !== 'intro') return;
   $('dialog').hidden = true; $('letterbox').hidden = true;
   G.players.forEach((p, i) => { p.m.head.rotation.y = 0; p.pos.copy(HOME.start[i]); p.prev.copy(p.pos); p.vel.set(0, 0, 0); });
   G.step = 'car'; G.missionT = 0;
@@ -2067,7 +2108,7 @@ function applyWorld(w){
   netClock(ts);
   if (w.st !== G.step) { const was = G.step; G.step = w.st; if (was === 'intro') endIntro(); else announce(w.st); }
   if (G.step === 'intro') G.dlg = w.dl | 0;
-  if (w.al && !G.alarm) { G.alarm = true; sfx.alarm(); toastFor(me, 'The alarm is ringing!', 'The cops are on their way'); }
+  if (w.al && !G.alarm) { G.alarm = true; sfx.alarm(); HX.fire('alarm'); toastFor(me, 'The alarm is ringing!', 'The cops are on their way'); }
   G.alarm = !!w.al; G.stars = w.sr | 0; G.loseLeft = w.ls; G.vault = +w.va || 0; G.kills = w.ki | 0; G.missionT = +w.mt || 0;
   if (!!G.vaultOpen !== (G.vault >= 1)) { G.vaultOpen = G.vault >= 1; setVault(G.vaultOpen); }
   (w.bg || []).forEach((b, i) => { G.bags[i] = !!b; bagMeshes[i].visible = !b; });
@@ -2102,7 +2143,7 @@ function applyWorld(w){
   }
   for (const n of npcs.slice()) if (!seenN.has(n.id)) removeNpc(n);
   for (const [nid, ti, hit] of w.sh || []) { const n = npcs.find(q => q.id === nid), T = G.players[ti]; if (n && T) npcShotFx(n, T, !!hit); }
-  if ((w.ph === 'done' || w.ph === 'fail') && G.phase === 'play') { G.phase = w.ph; G.fail = w.fa; G.step = w.ph === 'done' ? 'done' : G.step; if (w.ph === 'done') sfx.win(); else sfx.over(); showEnd(); }
+  if ((w.ph === 'done' || w.ph === 'fail') && G.phase === 'play') { G.phase = w.ph; G.fail = w.fa; G.step = w.ph === 'done' ? 'done' : G.step; if (w.ph === 'done') { sfx.win(); missionEnd(); } else { sfx.over(); showEnd(); } }
 }
 // the other page's things, where they were INTERP ms ago
 function mirrorTick(dt){
@@ -2256,6 +2297,7 @@ function readInputs(dt){
   for (const p of G.players) {
     if (p.remote || p.bot) continue;
     const I = p.in = blankInput();
+    if (HX.cine && HX.cine.lockInput) { if (kq.adv || TCH.q.adv || kq.act || TCH.q.act || kq.jump) I.adv = true; continue; }
     if (p.ctrl === 'local') {
       if (isTouch) readTouch(I, p); else readKbm(I);
       // this page's player can also use a controller (the first one, unless player 2 has it)
@@ -2513,7 +2555,14 @@ function layoutViews(){
 }
 function render(){
   const W = window.innerWidth, H = window.innerHeight;
-  $('views').hidden = G.step === 'intro';
+  $('views').hidden = G.step === 'intro' || !!(HX.cine && HX.cine.hideHud);
+  // a cutscene: its own camera, full screen
+  if (HX.cine && HX.cine.camera && G.phase !== 'menu') {
+    const cam = HX.cine.camera; cam.aspect = W / H; cam.updateProjectionMatrix();
+    roofs.forEach(r => r.meshes.forEach(m => { m.visible = !insideBox(r, cam.position); }));
+    sky.position.copy(cam.position);
+    renderer.render(scene, cam); return;
+  }
   renderer.setViewport(0, 0, W, H);
   if (G.phase === 'menu' || !G.views.length) { menuCam.aspect = W / H; menuCam.updateProjectionMatrix(); roofs.forEach(r => r.meshes.forEach(m => { m.visible = true; })); renderer.render(scene, menuCam); return; }
   if (G.step === 'intro') { introCam.aspect = W / H; introCam.updateProjectionMatrix(); roofs.forEach(r => r.meshes.forEach(m => { m.visible = !insideBox(r, introCam.position); })); renderer.render(scene, introCam); return; }
@@ -2531,7 +2580,7 @@ function render(){
   renderer.setScissorTest(false); renderer.shadowMap.autoUpdate = true;
 }
 function sunFollow(){
-  const f = G.views.length ? G.views[0].p.pos : G.step === 'intro' ? HOME.couch[0] : menuCam.position;
+  const f = HX.cine && HX.cine.camera ? HX.cine.camera.position : G.views.length ? G.views[0].p.pos : G.step === 'intro' ? HOME.couch[0] : menuCam.position;
   sun.position.set(f.x + SUN_OFF.x, SUN_OFF.y, f.z + SUN_OFF.z); sun.target.position.set(f.x, 0, f.z); sun.target.updateMatrixWorld();
 }
 
@@ -2666,6 +2715,7 @@ function showEnd(){
 }
 function hideEnd(){ if (!$('endScr').hidden) show(null); }
 function quitToMenu(){
+  HX.cine = null; HX.fire('menu');
   if (G.net && NET.sock) { NET.sock.emit('leave'); NET.code = ''; NET.here = false; NET.them.ch = null; }
   for (const c of cars.slice()) removeCar(c);
   for (const n of npcs.slice()) removeNpc(n);
@@ -2688,7 +2738,8 @@ const SIM_DT = 1 / 60, MAX_STEPS = 8;
 let simAcc = 0, simLast = performance.now();
 function pump(){
   const now = performance.now();
-  simAcc += Math.min(now - simLast, 250) / 1000; simLast = now;
+  // HX.timeScale: slow motion for a cutscene (1 is normal speed)
+  simAcc += Math.min(now - simLast, 250) / 1000 * clamp(HX.timeScale === undefined ? 1 : HX.timeScale, 0.05, 1); simLast = now;
   let n = 0;
   while (simAcc >= SIM_DT && n < MAX_STEPS) { simStep(SIM_DT); simAcc -= SIM_DT; n++; }
   if (n === MAX_STEPS) simAcc = 0;   // far behind (a long stall): skip ahead rather than try to catch up
@@ -2737,7 +2788,7 @@ function gameTick(dt){
   }
   for (const p of G.players) {
     if (p.remote) { remoteTick(p, dt); continue; }
-    if (p.bot) botThink(p, dt);
+    if (p.bot) { if (HX.cine && HX.cine.lockInput) p.in = blankInput(); else botThink(p, dt); }
     if (p.in.act && G.phase === 'play') {
       const k = promptKey(p);
       if (k && !PROMPTS[k][0]) { if (G.host) doAct(p, k); else netSend({ t: 'act', k }); }
@@ -2754,9 +2805,12 @@ function gameTick(dt){
   if (driver && !driver.remote) driveCar(c, driver.down ? 0 : driver.in.thr, driver.down ? 0 : driver.in.steer, driver.down || driver.in.hand, dt);
   else if (!driver && G.host) driveCar(c, 0, 0, true, dt);
   if (G.host) {
-    for (const n of npcs.slice()) npcThink(n, dt);
-    policeTick(dt);
-    for (const o of cars) if (o.ai && o.ai.mode === 'traffic') trafficDrive(o, dt);
+    // a cutscene can hold the world still (nobody shoots you while the camera is elsewhere)
+    if (!(HX.cine && HX.cine.freezeWorld)) {
+      for (const n of npcs.slice()) npcThink(n, dt);
+      policeTick(dt);
+      for (const o of cars) if (o.ai && o.ai.mode === 'traffic') trafficDrive(o, dt);
+    }
     carsVsCars();
     missionTick(dt);
   } else { mirrorTick(dt); carsVsCars(); }
@@ -2790,6 +2844,7 @@ function frame(){
     if (G.step !== 'intro') for (const v of G.views) updateCam(v.p, dt);
     for (const p of G.players) if (isLocal(p)) hudTick(p, dt);
   }
+  for (const n of MODS) hook(n, 'frame', HX, dt);
   updateParticles(dt); updateTracers(dt);
   sunFollow();
   render();
@@ -2801,8 +2856,42 @@ window.__heist = {
   setStep(s){ setStep(s); }, alarm(){ triggerAlarm(); }, finish(){ finishMission(); }, HOME, BANK
 };
 
+// ---------------------------------------------------------------- the modules' view of the game
+// The look of the game lives in js/*.js: art (light, sky, time of day), city (buildings, streets,
+// props), interiors (the house and the bank), cars, characters (faces, idles, expressions), life
+// (people on the streets, birds) and cinema (cutscenes, music). Each module is a global object
+// (window.HeistArt and so on) with an init(HX) and optional hooks; HX is how it reaches the game.
+// HX.on(event, fn) / HX.fire(event, data) pass events: 'shot' { pos, by }, 'boom' { pos }, 'hurt' { p },
+// 'alarm', 'step' (the new step's name), 'vault', 'done', 'start' (a mission begins), 'menu'.
+const handlers = {};
+const HX = window.HX = {
+  THREE, V3, scene, renderer, canvas, sun, hemi, sky, skyMat, SUN_OFF, menuCam, introCam,
+  M, MU, mk, GEO, lin, addBox, boxes, roofs, plane, solid, wall, textTex, windowTex, tree, building, streetLamp,
+  rr: (a, b) => rr(a, b), rpick: (a) => rpick(a), rnd: () => rng(), clamp, rand, pick, damp, angLerp, wrapAng, TAU, fmt,
+  ROADS, RHALF, EDGE, BLOCKS, NODES, nodeAt, nbrs, route, HOME, BANK, SEATS, CC, CR, isTouch,
+  quality: isTouch ? 'low' : 'high',
+  buildCritter, CHARS, PALS, holdGun, makeAcorn, AG, acornMats, WEAPONS,
+  sfx, tone, noise, AC, initAudio, emit, burst, tracer,
+  rayWorld, los, pushOut, bodyVsCars, carFwd, insideBox,
+  bagMeshes, vault: null, night: 0, timeScale: 1,
+  get time(){ return time; }, get G(){ return G; }, get players(){ return G.players; }, get cars(){ return cars; }, get npcs(){ return npcs; },
+  get views(){ return G.views; }, get car(){ return G.car; },
+  on(ev, fn){ (handlers[ev] || (handlers[ev] = [])).push(fn); },
+  fire(ev, data){ for (const fn of handlers[ev] || []) { try { fn(data); } catch (e) { console.warn('HX ' + ev, e); } } },
+  // a cutscene in progress (js/cinema.js) sets this: { camera, lockInput, hideHud }
+  cine: null,
+  // traffic lights: the city module sets this to (nodeI, nodeJ, axis 'x' or 'z') => true when that way may go
+  signal: null
+};
+const MODS = ['HeistArt', 'HeistCity', 'HeistInteriors', 'HeistCars', 'HeistChars', 'HeistLife', 'HeistCinema'];
+const mod = (name) => (window[name] && typeof window[name] === 'object') ? window[name] : null;
+// call a module's hook if it has one (a broken module must never stop the game)
+function hook(name, fn, ...args){ const m = mod(name); if (!m || typeof m[fn] !== 'function') return undefined; try { return m[fn](...args); } catch (e) { console.error(name + '.' + fn, e); return undefined; } }
+for (const n of MODS) hook(n, 'init', HX);
+
 buildCity();
 drawCityMap();
+for (const n of MODS) hook(n, 'ready', HX);
 resize();
 $('loading').remove();
 show('menuScr');
