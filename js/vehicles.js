@@ -801,16 +801,25 @@ function seen(x, z){
 function clearAt(x, z, r){ for (const o of HX.cars) if (Math.abs(o.pos.x - x) < r && Math.abs(o.pos.z - z) < r) return false; return true; }
 const isMine = (c) => c.ai && c.ai.mode === 'cruise';
 function crewish(c){ const g = G(); return c.kind === 'getaway' || c === g.car || c.seats.some(s => s !== null) || (c.ph && HX.time - c.ph.playerT < 20); }
+// a road near a player: a point 95-210 m away in any direction, its nearest node, one of that node's roads
+// (picking from the whole 2 km network and throwing away the far ones starved the countryside of traffic)
+function localEdge(){
+  const ps = G().players; if (!ps.length || !HX.roads.nearestNode) return null;
+  const p = pickA(ps), q = p.car ? p.car.pos : p.pos, a = rnd(0, TAU), d = rnd(95, 210);
+  const n = HX.roads.nearestNode(q.x + Math.cos(a) * d, q.z + Math.sin(a) * d);
+  return n && n.links && n.links.length ? pickA(n.links).e : null;
+}
 function spawnTrafficCar(){
   const R = HX.roads;
   for (let tries = 0; tries < 14; tries++) {
-    const e = randomEdge(); if (!e || e.len < 12) continue;
+    const e = tries < 10 ? localEdge() : randomEdge(); if (!e || e.len < 12) continue;
     const t = rnd(0.15, 0.85), fwd = Math.random() < 0.5;
     const a = fwd ? e.a : e.b, b = fwd ? e.b : e.a, ux = (b.x - a.x) / e.len, uz = (b.z - a.z) / e.len, lane = e.lane || 3.5;
     const x = a.x + (b.x - a.x) * t - uz * lane, z = a.z + (b.z - a.z) * t + ux * lane;
     const d = nearestPlayerD(x, z);
     if (d < 80 || d > 220) continue;
-    if (!clearAt(x, z, 14) || seen(x, z)) continue;
+    // out of sight, or far enough that the fog hides it popping in (open country and bridges have nothing to hide behind)
+    if (!clearAt(x, z, 14) || (d < 160 && seen(x, z))) continue;
     const g = G();
     if (g.car && Math.hypot(g.car.pos.x - x, g.car.pos.z - z) < 20) continue;
     const c = HX.makeCar(TRAFFIC_MODEL(), x, z, Math.atan2(-ux, -uz));
@@ -873,8 +882,8 @@ function populateInner(dt){
     if (d > 300 || (c.wreck && d > 120 && !seen(c.pos.x, c.pos.z))) { if (!crewish(c)) { HX.removeCar(c); continue; } }
     n++;
   }
-  const cap = (lowQ ? 26 : 40);
-  if (n < want && cars.length < cap) spawnTrafficCar();
+  const cap = (lowQ ? 28 : 44);
+  if (n < want && cars.length < cap) { spawnTrafficCar(); if (n < want / 2 && cars.length < cap) spawnTrafficCar(); }
   // parked cars and bikes on the spots near the players
   const spots = spotsList(); if (!spots.length) return;
   let parked = 0;
@@ -887,7 +896,8 @@ function populateInner(dt){
     parked++;
   }
   const maxParked = lowQ ? 12 : 26;
-  if (parked >= maxParked || cars.length >= cap) return;
+  // (parked cars leave room under the cap for the traffic and the police)
+  if (parked >= maxParked || cars.length >= cap - 8) return;
   // look at a handful of spots each time
   for (let k = 0; k < 24 && parked < maxParked; k++) {
     const i = Math.floor(Math.random() * spots.length), sp = spots[i];
