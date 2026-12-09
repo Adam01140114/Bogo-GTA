@@ -1694,7 +1694,7 @@ function playerAnimate(p, dt){
   p.sack.visible = G.carry[p.idx] > 0;
   p.sack.scale.set(0.3, 0.34, 0.26).multiplyScalar(1 + Math.min(G.carry[p.idx] - 1, 3) * 0.15);
   // your own tail is see-through, so it doesn't hide what you're aiming at
-  if (isLocal(p)) { const op = p.car ? 1 : 0.35; p.m.tailMats.forEach(t => { t.opacity = op; t.depthWrite = op > 0.97; }); }
+  if (isLocal(p)) { const op = p.car || HX.cine ? 1 : 0.35; p.m.tailMats.forEach(t => { t.opacity = op; t.depthWrite = op > 0.97; }); }
   const sitting = !!p.car;
   animateCritter(m, p.anim, sitting ? 0 : Math.hypot(p.vel.x, p.vel.z), !sitting && !p.onGround, p.pitch, p.recoil, p.reload > 0 ? 1 - p.reload / p.reloadTotal : 0, dt);
   if (sitting) { m.body.position.y = 0; m.feet.forEach(ft => { ft.position.z = -0.3; ft.position.y = 0.15; }); }
@@ -2082,7 +2082,10 @@ function onNet(m){
   const them = G.players.find(p => p.remote);
   if (m.t === 'me' && them) applyMe(them, m);
   else if (m.t === 'world' && !G.host) applyWorld(m);
-  else if (m.t === 'act' && G.host && them) { if (m.k === 'dlg') { if (G.step === 'intro') { G.dlg++; G.dlgT = 0; if (G.dlg >= LINES.length) endIntro(); } } else doAct(them, m.k); }
+  else if (m.t === 'act' && G.host && them) { if (m.k === 'dlg') { if (G.step === 'intro') { if (G.cineIntro) G.remoteAdv = true; else { G.dlg++; G.dlgT = 0; if (G.dlg >= LINES.length) endIntro(); } } }
+    // the partner held to skip the opening: it's skipped for both
+    else if (m.k === 'skipIntro') { if (G.step === 'intro' && G.cineIntro && HX.Cinema && HX.Cinema.skip) HX.Cinema.skip(); }
+    else doAct(them, m.k); }
   else if (m.t === 'hit' && G.host) {
     if (m.n !== undefined) { const n = npcs.find(q => q.id === m.n); if (n) hitNpc(n, clamp(+m.d || 0, 0, 200), !!m.h, them); }
     else if (m.c !== undefined) { const c = cars.find(q => q.id === m.c); if (c) carHurt(c, clamp(+m.d || 0, 0, 200)); }
@@ -2502,7 +2505,8 @@ function hudTick(p, dt){
   hset(p, 'hurt', H.hurt, 'op', Math.max(p.hurtT * 0.8, p.hp < 30 && !p.down ? 0.25 + Math.sin(time * 5) * 0.1 : 0).toFixed(2));
   // toasts, one after another
   const tq = p.toasts[0];
-  if (tq) { tq.t -= dt; if (tq.t <= 0) p.toasts.shift(); }
+  // (a message waits while a cutscene hides the HUD, so it isn't missed)
+  if (tq && !(HX.cine && HX.cine.hideHud)) { tq.t -= dt; if (tq.t <= 0) p.toasts.shift(); }
   hset(p, 'toastOn', H.toast, 'cls', 'toast' + (tq && tq.t > 0.3 ? ' on' : ''));
   if (tq) { hset(p, 'toastT', H.toastT, 'text', tq.title); hset(p, 'toastS', H.toastS, 'text', tq.sub); }
   drawMini(p);
@@ -2553,6 +2557,7 @@ function layoutViews(){
     if (p.hud) { const s = p.hud.el.style; s.left = rect[0] + 'px'; s.top = rect[1] + 'px'; s.width = rect[2] + 'px'; s.height = rect[3] + 'px'; p.hud.el.classList.toggle('right', i === 1); }
   });
 }
+const camHideP = new V3();
 function render(){
   const W = window.innerWidth, H = window.innerHeight;
   $('views').hidden = G.step === 'intro' || !!(HX.cine && HX.cine.hideHud);
@@ -2561,7 +2566,17 @@ function render(){
     const cam = HX.cine.camera; cam.aspect = W / H; cam.updateProjectionMatrix();
     roofs.forEach(r => r.meshes.forEach(m => { m.visible = !insideBox(r, cam.position); }));
     sky.position.copy(cam.position);
-    renderer.render(scene, cam); return;
+    // a character the camera is right up against would fill the frame: leave them out of this frame
+    const hidden = [];
+    for (const q of [...G.players, ...npcs]) {
+      const g = q.m.group; if (!g.visible) continue;
+      g.getWorldPosition(camHideP); camHideP.y += 0.7;
+      // (a cutscene's subject is always framed from 2 m or more, so this only drops whoever is in the way)
+      if (camHideP.distanceTo(cam.position) < 1.6) { g.visible = false; hidden.push(g); }
+    }
+    renderer.render(scene, cam);
+    for (const g of hidden) g.visible = true;
+    return;
   }
   renderer.setViewport(0, 0, W, H);
   if (G.phase === 'menu' || !G.views.length) { menuCam.aspect = W / H; menuCam.updateProjectionMatrix(); roofs.forEach(r => r.meshes.forEach(m => { m.visible = true; })); renderer.render(scene, menuCam); return; }
@@ -2779,7 +2794,9 @@ function gameTick(dt){
   readInputs(dt);
   for (const p of G.players) if (isLocal(p) && p.in.pause && !G.paused) { togglePause(); return; }
   if (G.step === 'intro') {
-    const adv = G.players.some(p => isLocal(p) && (p.in.adv || p.in.act));
+    // the partner's presses count too (online they arrive as 'dlg' messages)
+    const adv = G.players.some(p => isLocal(p) && (p.in.adv || p.in.act)) || !!G.remoteAdv;
+    G.remoteAdv = false;
     if (adv && !G.host) netSend({ t: 'act', k: 'dlg' });
     introTick(dt, adv);
     for (const c of cars) carVisual(c, dt);
@@ -2887,6 +2904,7 @@ const MODS = ['HeistArt', 'HeistCity', 'HeistInteriors', 'HeistCars', 'HeistChar
 const mod = (name) => (window[name] && typeof window[name] === 'object') ? window[name] : null;
 // call a module's hook if it has one (a broken module must never stop the game)
 function hook(name, fn, ...args){ const m = mod(name); if (!m || typeof m[fn] !== 'function') return undefined; try { return m[fn](...args); } catch (e) { console.error(name + '.' + fn, e); return undefined; } }
+HX.netSend = netSend;
 for (const n of MODS) hook(n, 'init', HX);
 
 buildCity();

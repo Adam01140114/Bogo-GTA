@@ -45,6 +45,23 @@ them), or gets back up after 30 seconds.
   two snapshots either side of that moment, using an estimate of the gap between the two pages'
   clocks. Uneven arrival times don't show as stutter.
 
+## How the game looks
+
+The core game (`index.html`) runs the rules, the netcode and the mission. The look of the world comes from
+modules in `js/` that plug into it through the `HX` object; each one is optional, and the game still runs
+(plainer) if one fails to load.
+
+- `art.js`: the sky, tone mapping, the day–night cycle (the mission starts at golden hour) and soft contact shadows.
+- `city.js`: Nutville itself. Districts (downtown, City Hall plaza, the café streets, picket-fence houses,
+  Nutworth Park, Hazel Heights, the industrial yards and the Beaver Tower building site), shopfronts and signs,
+  street furniture, working traffic lights, and windows that light up at night.
+- `interiors.js`: the crew's house and the Acorn Bank, inside and out, with the vault and its door.
+- `cars.js`: the getaway car, police cars and traffic, with suspension, lights, exhaust and skid marks.
+- `characters.js`: faces (blinks, brows, ears, expressions), looking at things, and idle habits.
+- `life.js`: pedestrians on the pavements and birds.
+- `cinema.js`: cutscenes written as data (the opening, arriving at the bank, the vault, the finale) and the music,
+  which changes with the mission. Tap to move a scene on; hold to skip it (online, either player skipping skips it for both).
+
 ## Controls
 
 | Action | Keyboard and mouse | Controller | Phone |
