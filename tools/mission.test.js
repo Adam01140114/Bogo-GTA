@@ -87,9 +87,14 @@ const BANK = { lot: [70.5, -32], door: [77, -32], teller: [89.3, -34], vault: [9
     await H.shot(page, 'mission-05-escape');
 
     // 7. lose the cops: get out of the search circle and stay out of sight
-    r = await ap('escape', 480000);
-    for (const L of r.legs) console.log('leg', JSON.stringify(L));
-    console.log('escape', r.ok ? 'LOST THEM' : 'not lost', r.t + 's');
+    // (like a player: if the crew is wiped out, "Retry from the getaway" and go again)
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      r = await ap('escape', 420000);
+      for (const L of r.legs) console.log('leg', JSON.stringify(L));
+      console.log(`escape try ${attempt}:`, r.ok ? 'LOST THEM' : 'not lost', r.t + 's');
+      if ((await step()) !== 'lose') break;
+      if (attempt < 3) { console.log('   retry from the getaway (checkpoint B)'); await ev(() => window.HX.checkpoint('B')); await H.sleep(1500); }
+    }
     for (let i = 0; i < 120 && (await step()) === 'lose'; i++) await H.sleep(500);
     console.log('police stats', JSON.stringify(await ev(() => window.HeistPolice && window.HeistPolice.stats)));
     console.log('police log', JSON.stringify(await ev(() => window.HeistPolice && window.HeistPolice.log.slice(-25))));
