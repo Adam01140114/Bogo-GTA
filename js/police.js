@@ -17,6 +17,7 @@ const HEAT = [0, 1, 25, 60, 130, 240];          // heat needed for each star
 const WANT = [0, 2, 3, 4, 5, 6];                // police cars by stars
 const AMB = 2;                                  // patrol cars cruising with no stars
 const HELI_VIS = [0, 0, 0, 62, 72, 82];         // the helicopter's view radius (horizontal m)
+const CAR_VIS = [0, 55, 58, 62, 70, 80];        // a police car's view ahead by stars (m; 32 behind): hotter, sharper
 const HELI_HP = 700;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -30,7 +31,7 @@ const S = {
   heli: null, heliCD: 0, blocks: [], blockSeq: 0, strips: [], stripMeshes: new Map(),
   focus: null, fvel: null, fprev: null, focusCar: null,
   crewShotT: -99, shotCd: 0, seenCars: null, phase: '', remoteShots: new Map(),
-  stats: { pit: 0, pitHit: 0, rams: 0, crimes: 0, blocks: 0, strips: 0, pops: 0, spawned: 0, heli: 0, heliDown: 0, unloads: 0, cleared: 0, visChecks: 0, visMs: 0 },
+  stats: { kinds: {}, pit: 0, pitHit: 0, rams: 0, crimes: 0, blocks: 0, strips: 0, pops: 0, spawned: 0, heli: 0, heliDown: 0, unloads: 0, cleared: 0, visChecks: 0, visMs: 0 },
   log: [], audio: null, guest: { e: 0 }
 };
 function log(type, info){
@@ -108,7 +109,7 @@ function canSee(p, night){
     const dx = p.pos.x - c.pos.x, dz = p.pos.z - c.pos.z, d = hyp(dx, dz);
     if (d > 95) continue;
     const cos = (dx * fwdX(c) + dz * fwdZ(c)) / (d || 1);
-    const r = (c.ai.mode === 'block' ? 70 : cos > 0.34 ? 92 : 32) * nf;
+    const r = (c.ai.mode === 'block' ? 70 : cos > 0.34 ? CAR_VIS[Math.max(1, G.stars)] : 32) * nf;
     if (d > r) continue;
     if (HX.los(vA.set(c.pos.x, 1.45, c.pos.z), e)) { best = { who: 'car', d }; break; }
   }
@@ -191,9 +192,15 @@ function inSight(x, z, maxD){
 const nearestPlayerD = (pos) => { let b = Infinity; for (const p of HX.G.players) b = Math.min(b, hyp(p.pos.x - pos.x, p.pos.z - pos.z)); return b; };
 
 // ---------------------------------------------------------------- crimes → stars
+// the AI partner (solo) fights on its own: what it does can't take the wanted level past a robbery's 3 stars
+// (the player's own crimes, and a human partner's, count in full)
+let BY = null;
+const byBot = (p) => !!(p && p.bot);
 function crime(kind, pos, amt, minStars, cap, how){
-  const G = HX.G;
+  const G = HX.G, by = BY;
+  BY = null;
   if (!G.host || G.phase !== 'play' || G.step === 'intro' || !how) return;
+  if (byBot(by)) { cap = Math.min(cap, 3); minStars = Math.min(minStars, 3); }
   const before = G.stars;
   let h = S.heat + amt * (before >= 4 ? 0.6 : 1);
   h = Math.max(h, HEAT[minStars]);
@@ -201,7 +208,7 @@ function crime(kind, pos, amt, minStars, cap, how){
   S.heat = Math.max(S.heat, h);
   const st = Math.min(5, Math.max(before, starsFor(S.heat)));
   G.stars = st;
-  S.stats.crimes++; log('crime', { kind, how, stars: st, heat: Math.round(S.heat) });
+  S.stats.crimes++; S.stats.kinds[kind] = (S.stats.kinds[kind] || 0) + 1; log('crime', { kind, how, stars: st, heat: Math.round(S.heat) });
   if (how === 'seen') markSeen(pos);
   else if (before === 0 || !S.seen) {
     // they know roughly where: the search starts there
@@ -248,12 +255,14 @@ function onShot(d){
   heliShotTest(p);
   if (S.shotCd > 0) return;
   S.shotCd = 1.2;
+  BY = p;
   crime('shot', p.car ? p.car.pos : p.pos, 4, 1, 2, witness(p, p.pos, 65, 0.7));
 }
 function onNpcHit(d){
   const G = HX.G; if (!G.host || !d || !d.npc) return;
   const n = d.npc, who = crewOf(d.by, n.pos); if (!who) return;
   const at = who.car ? who.car.pos : who.pos;
+  BY = who;
   if (n.type === 'cop') crime('hitcop', at, 3, 2, 3, 'seen');
   else if (n.type === 'guard') crime('hitguard', at, 4, 1, 3, 'seen');
   else crime('hurt', at, 8, 1, 2, witness(who, n.pos, 50, 0.8));
@@ -262,6 +271,7 @@ function onNpcDown(d){
   const G = HX.G; if (!G.host || !d || !d.npc) return;
   const n = d.npc, who = crewOf(d.by, n.pos); if (!who) return;
   const at = who.car ? who.car.pos : who.pos;
+  BY = who;
   if (n.type === 'cop') crime('killcop', at, 30, 2, 5, 'seen');
   else crime('kill', at, 20, 2, 4, witness(who, n.pos, 60, 0.85) || 'report');
 }
@@ -300,7 +310,7 @@ function ramCheck(cc, c){
   const dx = c.pos.x - cc.pos.x, dz = c.pos.z - cc.pos.z, d = hyp(dx, dz) || 1, nx = dx / d, nz = dz / d;
   const crew = (fwdX(cc) * nx + fwdZ(cc) * nz) * cc.speed, cop = -(fwdX(c) * nx + fwdZ(c) * nz) * c.speed;
   if (crew < 5 || crew < cop + 1.5) return;
-  c._ramCd = G.missionT + 2;
+  c._ramCd = G.missionT + 2; c._crewRamT = G.missionT;
   S.stats.rams++;
   crime('ram', cc.pos, 8, 1, 3, 'seen');
 }
@@ -321,9 +331,11 @@ function wreckTick(){
     if (c.kind !== 'police' && c.kind !== 'patrol') continue;
     if (!c.wreck || c._polWreck) continue;
     c._polWreck = true;
-    const near = HX.cars.some(o => crewIn(o) && hyp(o.pos.x - c.pos.x, o.pos.z - c.pos.z) < 11);
+    // only the crew's doing counts: rammed by them just now, or shot up. Cops who wreck themselves
+    // chasing (PITs, rams into walls) don't put more stars on the crew.
+    const rammed = G.missionT - (c._crewRamT === undefined ? -99 : c._crewRamT) < 3;
     const shot = G.missionT - S.crewShotT < 2.5 && nearestPlayerD(c.pos) < 90;
-    if (near || shot) crime('wreckcop', c.pos, 25, 2, 5, 'seen');
+    if (rammed || shot) crime('wreckcop', c.pos, 25, 2, 5, 'seen');
   }
 }
 
@@ -412,8 +424,10 @@ function spawnUnit(mode){
 function tune(c){
   const st = HX.G.stars;
   // interceptors: a touch more top speed and grip than a civilian car (the vehicle module honours these)
-  c.maxSpdMul = 1.07 + 0.025 * st;
-  c.gripMul = 1.08 + 0.02 * st;
+  // (the getaway car is 44 m/s and 1.5 grip, the fastest thing on the road; a police car 42 m/s and 1.5:
+  //  at 5 stars about 44 m/s and 1.57 - level with you, so it's driving and line of sight that lose them)
+  c.maxSpdMul = 1.0 + 0.01 * st;
+  c.gripMul = 1.0 + 0.01 * st;
 }
 function spawnTick(dt){
   const G = HX.G;
@@ -479,9 +493,10 @@ function assignRoles(){
   const list = polCars().filter(c => !c.wreck && c.ai.mode === 'chase').sort((a, b) => hyp(a.pos.x - tc.pos.x, a.pos.z - tc.pos.z) - hyp(b.pos.x - tc.pos.x, b.pos.z - tc.pos.z));
   list.forEach((c, i) => {
     let r = 'chase';
-    if (i === 0 && st >= 2) r = 'pit';
+    // 3 stars (a robbery): the lead car PITs now and then, one cuts you off; 4+: rams, a second interceptor, more PITs
+    if (i === 0 && st >= 3) r = 'pit';
     else if (i === 1 && st >= 2) r = 'intercept';
-    else if (i === 2 && st >= 3) r = 'ram';
+    else if (i === 2 && st >= 4) r = 'ram';
     else if (i === 3 && st >= 4) r = 'intercept';
     if (c.ai.role !== r) { c.ai.role = r; c.ai.pit = null; }
   });
@@ -561,7 +576,8 @@ function pursue(c, dt){
   const T = targetOf(c);
   if (!T) { drive(c, BRAKE, dt); return; }
   // rubber band (out of sight, far behind): GTA's cops always catch up a bit
-  c.maxSpdMul = 1.07 + 0.025 * st + (hyp(T.pos.x - c.pos.x, T.pos.z - c.pos.z) > 140 ? 0.12 : 0);
+  // (only when nobody can see the crew: a straight chase is won by driving well)
+  c.maxSpdMul = 1.0 + 0.01 * st + (!S.seen && hyp(T.pos.x - c.pos.x, T.pos.z - c.pos.z) > 140 ? 0.1 : 0);
   if (!T.car) {
     // on foot: drive up, stop, get out shooting
     const d = hyp(T.pos.x - c.pos.x, T.pos.z - c.pos.z);
@@ -576,7 +592,9 @@ function pursue(c, dt){
   const along = dx * fx + dz * fz, side = dx * rx + dz * rz, hdiff = Math.abs(wrap(c.h - tc.h));
   const see = d < 60 && losTo(c, tc.pos.x, tc.pos.z, dt);
   // stopped: box them in, then get out
-  if (tsp < 3 && d < 15 && c.crew > 0) { drive(c, BRAKE, dt); if (Math.abs(c.speed) < 2.5) unload(c); return; }
+  // stopped: box them in, then get out (after a couple of seconds: time to back out of a jam first)
+  if (tsp >= 3) tc._polSlowAt = null; else if (tc._polSlowAt == null) tc._polSlowAt = G.missionT;
+  if (tsp < 3 && d < 15 && c.crew > 0) { drive(c, BRAKE, dt); if (Math.abs(c.speed) < 2.5 && G.missionT - tc._polSlowAt > 2.2) unload(c); return; }
   if (tsp < 7 && d < 35) {
     // park across them: the closest takes the front, the others the sides
     const slot = ai.role === 'pit' ? 6.5 : 0, sd = ai.role === 'pit' ? 0 : (side >= 0 ? 4 : -4);
@@ -600,12 +618,12 @@ function pursue(c, dt){
         log('pit-contact', { id: c.id, car: tc.id });
         HX.fire('pit', { by: c, car: tc });
       }
-      if (P.t <= 0) { P.phase = 'setup'; P.cd = 3.2; }
+      if (P.t <= 0) { P.phase = 'setup'; P.cd = 7; }
     } else {
       const gx = tc.pos.x - fx * 1.2 + rx * sideSign * 2.7 + vx * 0.3, gz = tc.pos.z - fz * 1.2 + rz * sideSign * 2.7 + vz * 0.3;
       s = steerTo(c, gx, gz, tsp + clamp(d * 0.5, 2, 12), dt);
       if (P.cd <= 0 && S.pitGap <= 0 && along > -5 && along < 0.9 && Math.abs(side) > 1.3 && Math.abs(side) < 4.3 && hdiff < 0.5 && c.speed > tsp * 0.85) {
-        P.phase = 'hit'; P.t = 0.65; P.done = false; S.pitGap = 1.5;
+        P.phase = 'hit'; P.t = 0.65; P.done = false; S.pitGap = st >= 4 ? 5 : 9;      // one PIT at a time, a breather between
         S.stats.pit++; log('pit', { id: c.id, car: tc.id, side: sideSign, speed: Math.round(tsp) });
       }
     }
@@ -918,7 +936,7 @@ function heliTick(dt){
     // over them, circling a little, a bit ahead of where they're going
     h.orbit += dt * 0.35;
     tx = G.lastKnown.x + S.fvel.x * 1.1 + Math.cos(h.orbit) * 20; tz = G.lastKnown.z + S.fvel.z * 1.1 + Math.sin(h.orbit) * 20;
-    spd = 27; alt = 36;
+    spd = 24; alt = 36;          // a car flat out on a highway (35+ m/s) can leave it behind
   } else {
     // sweeping the search area
     const C = S.circle || { x: G.lastKnown.x, z: G.lastKnown.z, r: 150 };
@@ -927,7 +945,7 @@ function heliTick(dt){
       h.goal = new V3(C.x + Math.cos(a) * r, 0, C.z + Math.sin(a) * r); h.goalT = 0;
     }
     h.goalT = (h.goalT || 0) + dt;
-    tx = h.goal.x; tz = h.goal.z; spd = 19; alt = 50;
+    tx = h.goal.x; tz = h.goal.z; spd = 18; alt = 50;
   }
   // stay well over the roofs
   h.roofT -= dt;

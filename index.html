@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Squirrel Heist</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22%3E%3Ctext y=%2252%22 font-size=%2252%22%3E%F0%9F%90%BF%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600&family=Lilita+One&display=swap">
@@ -1584,7 +1585,8 @@ function shootCar(p, c, d){
 function hurtPlayer(p, d, from){
   if (p.down || G.phase !== 'play') return;
   if (p.remote) { netSend({ t: 'ouch', d: Math.round(d) }); return; }
-  if (p.car) { carHurt(p.car, d * 0.6); d *= 0.5; }
+  // in a car the body takes most of it, more so the faster it goes (a moving car is hard to hit through)
+  if (p.car) { carHurt(p.car, d * 0.6); d *= 0.5 * (1 - 0.6 * clamp(Math.abs(p.car.speed) / 20, 0, 1)); }
   if (p.bot) d *= 0.5;
   p.hp -= d; p.hurtT = 1;
   HX.fire('hurt', { p });
@@ -2424,7 +2426,7 @@ function botFoe(b){
   let best = null, bd = 34;
   eyeOf(b, bE);
   for (const n of npcs) { if (n.dead || !n.hostile) continue; const d = n.pos.distanceTo(b.pos); if (d < bd && los(bE, bfoe.set(n.pos.x, 1.2, n.pos.z))) { bd = d; best = n; } }
-  if (!best && b.car) for (const c of cars) { if (c.kind !== 'police' || c.wreck) continue; const d = c.pos.distanceTo(b.pos); if (d < bd) { bd = d; best = c; } }
+  // (no potshots at police cars from the getaway car: every shot at a cop is a crime, and the wanted level would never drop)
   return best;
 }
 function botThink(b, dt){
@@ -2436,9 +2438,13 @@ function botThink(b, dt){
     b.yaw = angLerp(b.yaw, Math.atan2(-dx, -dz), 1 - Math.exp(-9 * dt));
     b.pitch = Math.atan2((foe.h !== undefined ? 0.8 : 1.0) - 1.2, d);
     S.burst = (S.burst || 0) + dt; if (S.burst > 1.6) S.burst = 0;
-    I.fire = S.burst < 0.9;
+    // (riding along it holds fire until the car slows down: no aim at speed, and every shot is more heat)
+    // and while the crew is losing the cops it doesn't shoot from the car at all: losing them is the job, not a gunfight
+    I.fire = S.burst < 0.9 && !(b.car && (Math.abs(b.car.speed) > 6 || G.step === 'lose' || G.step === 'home'));
   }
   if (b.car) {
+    // the leader is down in this car: pick them up from the seat
+    if (L.down && L.car === b.car) { I.actHold = true; return; }
     // leader got out: so do we
     if (!L.car && b.seat === 1) { if (Math.abs(b.car.speed) < 6) I.act = true; return; }
     if (b.seat === 0) {
@@ -3045,6 +3051,8 @@ const HX = window.HX = {
   sfx, tone, noise, AC, initAudio, emit, burst, tracer,
   rayWorld, los, pushOut, bodyVsCars, carFwd, insideBox,
   bagMeshes, vault: null, night: 0, timeScale: 1,
+  // console / tests: jump to a checkpoint ('A' home, 'B' the getaway at the bank with the cash; host only)
+  checkpoint(cp){ if (!G.host || G.phase === 'menu') return false; G.cp = cp === 'B' ? 'B' : 'A'; retry(); return true; },
   get time(){ return time; }, get G(){ return G; }, get players(){ return G.players; }, get cars(){ return cars; }, get npcs(){ return npcs; },
   get views(){ return G.views; }, get car(){ return G.car; },
   on(ev, fn){ (handlers[ev] || (handlers[ev] = [])).push(fn); },

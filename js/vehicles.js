@@ -37,7 +37,7 @@ const STATS = {
   sedan: {}, taxi: { vmax: 37 },
   hatch: { m: 1050, hl: 2.06, a: 1.22, b: 1.33, acc: 7.8, vmax: 34, eng: { idle: 44, red: 175 } },
   getaway: { m: 1250, hl: 2.42, acc: 9.5, vmax: 44, mu: 1.5, assist: 0.6, eng: { idle: 30, red: 140, filt: 700 } },
-  police: { m: 1550, hl: 2.3, acc: 9.8, vmax: 46, mu: 1.52, brake: 17, assist: 0.7, eng: { idle: 32, red: 150, filt: 800 } },
+  police: { m: 1550, hl: 2.3, acc: 9.6, vmax: 42, mu: 1.5, brake: 17, assist: 0.7, eng: { idle: 32, red: 150, filt: 800 } },
   sports: { m: 1150, hl: 2.3, hw: 1.02, a: 1.3, b: 1.32, acc: 11.5, vmax: 52, mu: 1.62, steer: 0.56, assist: 0.6, gears: 6, eng: { idle: 48, red: 230, filt: 1500 } },
   van: { m: 2100, hl: 2.35, hw: 1.02, a: 1.4, b: 1.4, cgH: 0.9, acc: 5.8, vmax: 31, mu: 1.22, steer: 0.58, eng: { idle: 30, red: 120, filt: 700 } },
   icecream: { m: 2300, hl: 2.35, hw: 1.02, a: 1.4, b: 1.4, cgH: 1.0, acc: 4.8, vmax: 27, mu: 1.16, steer: 0.58, eng: { idle: 30, red: 115, filt: 650 } },
