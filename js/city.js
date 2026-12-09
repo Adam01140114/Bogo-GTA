@@ -448,7 +448,20 @@ function makeAtlas(){
     park: ['NUTWORTH PARK', '#2f5a3a', '#f4ecd0', 'leaf', 'no digging after dark', 1],
     scoops: ['POLAR SCOOPS', '#e8f4fa', '#2a5a8a', 'drop', 'ice cream'],
     office: ['SITE OFFICE', '#f2c21a', '#2a2a2a', '', 'Beaver Builders Co.'],
-    potty: ['PORT-A-BURROW', '#2a6ab0', '#ffffff', '', '']
+    potty: ['PORT-A-BURROW', '#2a6ab0', '#ffffff', '', ''],
+    // the big world's places (js/regions.js)
+    gulp: ['GULP & GO', '#d8402a', '#ffffff', 'drop', 'fuel · snacks · car wash'],
+    rusty: ['THE RUSTY ACORN', '#8a3a22', '#ffe3a3', 'acorn', 'diner · pies · open late', 1],
+    plaza: ['BURROWDALE PLAZA', '#2a3a5a', '#e8c87a', 'star', 'shops · eats · parking'],
+    school: ['OAKRIDGE ELEMENTARY', '#3a5a3a', '#f4ecd0', 'book', 'home of the Little Acorns', 1],
+    tunnel: ['ACORN RIDGE TUNNEL', '#2e4a3c', '#ffffff', '', 'Route 9 · Lake Whiskers'],
+    golf: ['WHISKER WOODS GOLF', '#2f5a3a', '#f4ecd0', 'leaf', 'members & critters welcome', 1],
+    port: ['PORT PINECONE', '#14324a', '#ffffff', 'box', 'cargo · ferries · fish'],
+    beach: ['ACORN BEACH', '#2a6ab0', '#ffe7a0', 'star', 'pier · ice cream · sunshine'],
+    farm: ['HAZEL HOLLOW FARM', '#7a3a22', '#f4ecd0', 'leaf', 'fresh eggs · apples · hay'],
+    lake: ['LAKE WHISKERS', '#2f5a6a', '#f4ecd0', 'drop', 'boats · bait · cabins'],
+    market: ['DOCKSIDE FISH MARKET', '#1f4a6a', '#ffffff', 'drop', 'fresh every morning'],
+    icecream: ['SCOOPS AHOY', '#e86a8a', '#ffffff', 'star', 'ice cream on the pier']
   };
   for (const k in SG) { const s = SG[k]; CS[k] = cell(320, 66, signP(s[0], s[1], s[2], s[3], s[4], s[5]), true); }
   // ---- posters, boards and the rest
