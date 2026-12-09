@@ -1,0 +1,17 @@
+{
+  "name": "squirrel-heist",
+  "version": "1.0.0",
+  "description": "A third-person heist game with the Squirrel Commando crew: solo, online duo or split screen.",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
+  }
+}
