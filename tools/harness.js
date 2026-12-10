@@ -53,7 +53,8 @@ async function openPage(t, opts = {}) {
   page.on('pageerror', (e) => t.errors.push(`${label} PAGEERR ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') t.errors.push(`${label} ${m.type()} ${m.text()}`); });
   page.on('response', (r) => { if (r.status() >= 400) t.errors.push(`${label} HTTP ${r.status()} ${r.url().replace(t.base, '')}`); });
-  await page.goto(`${t.base}/${opts.query || ''}`, { waitUntil: 'load', timeout: 180000 });
+  // (the game opens in the endless world; the older tests are about the hand-made one: ?classic unless asked)
+  await page.goto(`${t.base}/${opts.query !== undefined ? opts.query : '?classic'}`, { waitUntil: 'load', timeout: 180000 });
   await page.waitForFunction(() => window.HX && window.HX.G && !document.getElementById('loading'), { timeout: 180000, polling: 500 });
   t.pages.push(page);
   return page;

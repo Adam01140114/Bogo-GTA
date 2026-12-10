@@ -100,6 +100,8 @@ The tests in `tools/` start their own server on a free port (see §7).
 | `js/race.js` | Acorn Speedway: its look, AI racers, the race and lap timer (`HX.race`) |
 | `js/aircraft.js` | Acorn Airport: its look, plane and helicopter models and flight (`HX.AIR`; vehicles.js hands `c.air` cars to it) |
 | `js/traffic.js` | the traffic drivers: perception, tempers, passing, give-way, sirens, deadlocks, trips and parking, the clock (`HX.TRAFFIC`; vehicles.js hands each cruising car to it) |
+| `js/endless.js` | the endless world: districts, lattice roads, water, bridges from a seed; streamed chunks (graph, look, colliders, props, parking, pavement loops); signals (`HX.ENDLESS`) |
+| `js/run.js` | the escape run: score, combos, ten levels, HUD line, best score (`HX.RUN`) |
 | `js/events.js` | things happening on the roads: breakdowns, roadworks, crashes, deliveries, police stops, emergency runs; their people; the bus stops (`HX.EVENTS`) |
 | `js/nature.js` | grass, flowers, birds round each view; the water's ripples, swell and foam (`HeistNature.stats`) |
 | `js/wrap.js` | the wrap-around world: ghosts of the edge scenery and colliders, crossings, the radar past the edge (`HX.wrap`) |
@@ -211,6 +213,22 @@ Everything below is committed on `main` and checked with the headless tests in `
   Roadworks drivers check the stretch themselves before going on green (`stretchBusy`), so a slip in the lights
   can't put two cars head-on. Offsets (going round, pulling in) carry round bends; overtakes still steer along the
   straight line of their piece of road (changing that broke the passing scenes in tools/traffic.test.js).
+- Endless (js/endless.js, on unless `?classic`; index.html `ENDLESS`): everything is a pure function of position and
+  the seed: `urban(x, z)` noise -> `cellDistrict(i, j)` on a 64 m lattice (downtown, city, industrial, suburb, farm,
+  forest); `wetAt` (rivers, lakes; never within 260 m of the start); `latPos(i, j)` (jittered outside town);
+  `edgeStyle(i, j, dir)` (which roads exist: every 16th line a highway, every 4th an avenue, all streets in town,
+  some in the suburbs, country lanes; over water only the bigger ones, as bridges); `edgePts` (country roads wind).
+  Chunks are 2 x 2 cells (128 m). The road graph (HX.roads.nodes / edges, mutated in place, ids from 1e6) loads 6
+  chunks round each player; the look (merged per chunk: ground, roads, walls with windows, solid bits, water)
+  within 330 m of a camera, the nearest one built a frame (~1 ms). Colliders go through `HX.addBox` /
+  `HX.removeBox` (new), props through `HX.props.add` / `HX.props.remove` (new: out of the grid and its instances,
+  left in PROPS marked gone), parking spaces into `HX.parkSpots`, pavement loops into `HX.spots.sidewalkLoops`.
+  The run (js/run.js) starts from `resetTo('E')` (a new `G.runSeed` each run, sent to an online partner with
+  'start' / 'reset'); police.js `escapeWanted()` sets the stars from the run's level and marks the crew seen
+  every tick (no search circle, no losing them); past level 5, two more police cars a level. Skipped in endless:
+  world, worldlook, regions, city's build, interiors, cinema, mapui, race, aircraft, nature, wrap (MODS in
+  index.html). Known: an online partner's props break locally only (prop ids differ by page); no bus stops in the
+  endless world yet; the pause map is off there (the minimap draws the streamed roads).
 - Three.js r128 traps met here: a Lambert material gets no `cameraPosition` (use the view matrix); `smoothstep` needs
   edge0 < edge1; `InstancedMesh.setColorAt` sizes its buffer by the current `count` (make `instanceColor` yourself
   before setting count to 0); a two-sided Lambert lights back faces from below (nature.js swaps in the front light).
@@ -223,7 +241,12 @@ extremely fun and exciting, and feeling like driving round a real world. Referen
 github.com/Adam01140114/smashyroad ("Getaway Blocks": endless chunked noise world of 6 m tiles, ten wanted levels by
 score from police to SWAT, special forces, army and tanks, an attack helicopter, bombers and finally aliens;
 roadblocks, mines, power-ups, cash, ~80 unlockable vehicles; a run ends arrested, out of hearts, or idle too long).
-Proposed plan (owner to confirm the world type):
+**Stage 1 done (December 10, the owner chose endless chunks):** the game opens in the endless world (`?classic` for
+the hand-made one and the bank job) and plays as an escape run (js/run.js); see §5 "Endless". Next, in order:
+SWAT / army / tanks / attack helicopter / airstrikes / a chaos finale for levels 6-10; pickups (nitro, repair,
+shield, cash) and ramps; slow motion and shake on big crashes; a garage of unlockable vehicles; landmarks and
+more district looks (docks, beach, downtown plazas); the pause map for the endless world.
+The original proposal:
 1. The run: menu -> pick a car -> straight into a chase. Survival time x wanted-level multiplier plus smash, near-miss,
    airtime and drift points; wanted level rises with score; busted / wrecked / idle ends the run; instant restart; best
    scores saved. Remove the heist: the bank, the house, the intro cutscene, the mission steps and checkpoints.
@@ -274,6 +297,9 @@ The owner's list from December 9 (in this order):
     `node tools/online-test.js`, `node tools/split.test.js`: feature checks, print ok/FAIL, exit 1 on a failure.
   - `node tools/look.test.js [place…]` (`NIGHT=1`): screenshots round the world; `node tools/perf.test.js`.
   - `node tools/sounds.test.js`: is each sound actually heard (mix loudness while driving, crashing, shooting…).
+  - `node tools/endless.test.js`: the escape game: the menu, a run's start, the same world for the same seed,
+    chunks coming and going with everything bounded, 6 km out, water and bridges, the score, the levels and the
+    police, busted, Run again (about 4 min). The other tests open `?classic` (tools/harness.js) unless given a query.
   - `node tools/events.test.js`: the clock (density, mix, parking, people), every event's whole story in ordinary
     traffic, roadworks staged in town and the country (everyone through, no crashes, the lights take turns), a bus at
     its stop, trips, parking and pull-outs (about 9 min; screenshots tools/.out/events-*.png).
