@@ -10,6 +10,8 @@
 (function () {
 'use strict';
 let HX, K, A, W, R, rr, rpick, THREE;
+// (every page builds the same world: the quality never changes the random draws or the colliders; on 'low', K.deco
+//  skips drawing every other collider-less decoration: shrubs, sheep, beach umbrellas and palms)
 const PI = Math.PI, HP = PI / 2, TAU = PI * 2;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const S = { taken: [], beam: null, lh: null, stats: {} };
@@ -66,7 +68,7 @@ function suburbs(){
           [dx0 + fx * d1 + rx * 1.4, 0.022, dz0 + fz * d1 + rz * 1.4], [dx0 + fx * d1 - rx * 1.4, 0.022, dz0 + fz * d1 - rz * 1.4], 0xb8b2a6, { ns: 1, uv: K.TX.concrete }, [0, 1, 0]);
         const tx = x + fx * (d0 + 3.2) - rx * dside * rr(1.5, 3), tz = z + fz * (d0 + 3.2) - rz * dside * rr(1.5, 3);
         if (R() < 0.75) K.tree(tx, tz, rr(0.8, 1.15), R() < 0.2 ? 'lolli' : 'round');
-        for (let k = 0; k < 3; k++) K.shrub(x + fx * (d0 + 0.8) + rx * rr(-w / 2, w / 2), z + fz * (d0 + 0.8) + rz * rr(-w / 2, w / 2), rr(0.7, 1.1));
+        for (let k = 0; k < 3; k++) { const sx = x + fx * (d0 + 0.8) + rx * rr(-w / 2, w / 2), sz = z + fz * (d0 + 0.8) + rz * rr(-w / 2, w / 2), ss = rr(0.7, 1.1); K.deco(() => K.shrub(sx, sz, ss)); }
         K.prop('mailbox', x + fx * (d1 - 0.6) - rx * dside * 2.2, z + fz * (d1 - 0.6) - rz * dside * 2.2, rot);
         n++;
       }
@@ -199,7 +201,7 @@ function farms(){
       for (const y of [0.55, 1.05]) K.bb(Math.min(x0, x1) - 0.04, Math.max(x0, x1) + 0.04, y, y + 0.1, Math.min(z0, z1) - 0.04, Math.max(z0, z1) + 0.04, 0xf2efe4);
     }
     K.tiles(4, b.x0, b.x1, b.z0, b.z1, 0.012, K.TX.grass, 0x86b458, 12, { ns: 1 });
-    for (let k = 0; k < 16; k++) sheep(rr(b.x0 + 6, b.x1 - 6), rr(b.z0 + 6, b.z1 - 6), rr(0, TAU));
+    for (let k = 0; k < 16; k++) { const x = rr(b.x0 + 6, b.x1 - 6), z = rr(b.z0 + 6, b.z1 - 6), yaw = rr(0, TAU); K.deco(() => sheep(x, z, yaw)); }
   }
   signBoard(-236, 12, 0, 'farm', 5.4, 1.1);
 }
@@ -414,10 +416,9 @@ function beach(){
     const x = rr(882, 922), z = rr(-540, 690);
     if (A.roadGap(x, z, 6) < 3 || A.waterAt(x, z) || (z > P.z0 - 6 && z < P.z1 + 10 && x < P.x0)) continue;
     if (R() < 0.55) {
-      const c = rpick([0xd8402a, 0x2a6ab0, 0xe8c25a, 0x3a8a4a, 0xe86a8a]);
-      K.cy(x, 0, z, 0.05, 2.4, 0xf4f0e6, null, 4); K.shp(K.T.cone, x, 2.55, z, 1.4, 0.6, 1.4, c, { wa: 0.01 });
-      K.qdr(x + 1.6, 0.03, z, 0.9, 1.8, rr(0, PI), -HP, rpick([0xf4f0e6, 0xe8c25a, 0x6aa8c8]), { ns: 1 });
-    } else K.tree(x, z, rr(1.0, 1.3), 'lolli', false);
+      const c = rpick([0xd8402a, 0x2a6ab0, 0xe8c25a, 0x3a8a4a, 0xe86a8a]), ty = rr(0, PI), tc = rpick([0xf4f0e6, 0xe8c25a, 0x6aa8c8]);
+      K.deco(() => { K.cy(x, 0, z, 0.05, 2.4, 0xf4f0e6, null, 4); K.shp(K.T.cone, x, 2.55, z, 1.4, 0.6, 1.4, c, { wa: 0.01 }); K.qdr(x + 1.6, 0.03, z, 0.9, 1.8, ty, -HP, tc, { ns: 1 }); });
+    } else { const ps = rr(1.0, 1.3); K.deco(() => K.tree(x, z, ps, 'lolli', false)); }
   }
   // the lifeguard tower
   K.pushF(905, 0, 0, -HP);

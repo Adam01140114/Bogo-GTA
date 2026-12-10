@@ -8,10 +8,13 @@
  *  - every road outside the town: asphalt, junction pads, lines, kerbs and sidewalks, lamps (breakable props);
  *  - the Golden Acorn Bridge (golden towers, main cables, hangers), the Millrace Bridge (red steel arches),
  *    the Nutline viaduct, Acorn Ridge with its tunnel, hills, forests and mountains;
- *  - the regions (js/worldlook.js second half): Oakridge's houses, Burrowdale Plaza, the school, Gulp & Go, the
+ *  - the regions (js/regions.js): Oakridge's houses, Burrowdale Plaza, the school, Gulp & Go, the
  *    Rusty Acorn Diner, the farms, the lake, Pinewood, the golf course, Port Pinecone, the yards and Acorn Beach.
  * Only visuals and the colliders that go with them (railings and walls the world already blocks are not doubled).
  * Fault-tolerant: a part that throws is logged and skipped; without the kit nothing is drawn and the game runs.
+ * Every page must build the same world (online, a phone and a computer share it): the random draws and the colliders never
+ * depend on the quality. On 'low' only collider-less detail thins out (kerb faces, railing posts, K.deco: every other
+ * forest tree, shrub, sheep, umbrella).
  */
 (function () {
 'use strict';
@@ -68,7 +71,7 @@ function groundRect(x0, x1, z0, z1){
 function ground(){
   const C = 50, H = 1100;
   for (let x = -H; x < H; x += C) for (let z = -H; z < H; z += C) {
-    if (x >= -200 && x + C <= 200 && z >= -200 && z + C <= 200) continue;     // the town draws its own
+    if (x >= -150 && x + C <= 150 && z >= -150 && z + C <= 150) continue;     // the town draws its own (city.js: grass to ±150)
     groundRect(x, x + C, z, z + C);
   }
 }
@@ -107,7 +110,7 @@ function water(){
   for (const [a, b] of runs(gapsW)) {
     const x = RV.x0 - 0.6;
     K.bb(x - 0.05, x + 0.05, 1.05, 1.15, a, b, 0x2e4a3c); K.bb(x - 0.04, x + 0.04, 0.6, 0.67, a, b, 0x2e4a3c);
-    for (let z = a; z <= b; z += 3) K.bb(x - 0.06, x + 0.06, 0, 1.15, z - 0.06, z + 0.06, 0x2e4a3c);
+    for (let z = a; z <= b; z += L.low ? 6 : 3) K.bb(x - 0.06, x + 0.06, 0, 1.15, z - 0.06, z + 0.06, 0x2e4a3c);
   }
   // the docks side: a kerb and bollards
   for (const [a, b] of runs([[-12.2, 12.2], [-150, -128], [612, 628]])) {
@@ -184,14 +187,14 @@ function roads(){
       lineAlong(rd, rd.half - 0.35, 0.12, ly, 0xf4f4f0, 0, 0); lineAlong(rd, -rd.half + 0.35, 0.12, ly, 0xf4f4f0, 0, 0);
     } else if (mk === 'lane') lineAlong(rd, 0, 0.12, ly, 0xe8e2d0, 2, 8);
     // kerbs and sidewalks (streets with walks), or a gravel verge
-    if (rd.walks) { ribbon(rd, rd.half, rd.half + 2.6, 0.12, 0xc8c2b6, K.TX.paver, 2.5); ribbon(rd, -rd.half - 2.6, -rd.half, 0.12, 0xc8c2b6, K.TX.paver, 2.5); kerbs(rd); }
+    if (rd.walks) { ribbon(rd, rd.half, rd.half + 2.6, 0.12, 0xc8c2b6, K.TX.paver, 2.5); ribbon(rd, -rd.half - 2.6, -rd.half, 0.12, 0xc8c2b6, K.TX.paver, 2.5); if (!L.low) kerbs(rd); }
     else if (rd.kind === 'country') { ribbon(rd, rd.half, rd.half + 0.9, 0.012, 0xb8a884, K.TX.dirt, 3); ribbon(rd, -rd.half - 0.9, -rd.half, 0.012, 0xb8a884, K.TX.dirt, 3); }
     void H;
   }
   // junction pads: cover the joins (a disc a little over the widest road there)
   for (const j of W.junctions) {
     const r = j.half + 1.2, n = 14, y = 0.038;
-    if (Math.abs(j.x) < 200 && Math.abs(j.z) < 200) continue;
+    if (Math.abs(j.x) < 150 && Math.abs(j.z) < 150) continue;
     for (let i = 0; i < n; i++) {
       const a0 = i / n * TAU, a1 = (i + 1) / n * TAU;
       K.tri3([j.x, y, j.z], [j.x + Math.cos(a1) * r, y, j.z + Math.sin(a1) * r], [j.x + Math.cos(a0) * r, y, j.z + Math.sin(a0) * r], 0x4a4e55, { ns: 1, uv: K.TX.asphalt }, [0, 1, 0]);
@@ -224,7 +227,7 @@ function lamps(){
         const x = p.x - p.dz * off, z = p.z + p.dx * off;
         if (A.onBridge(x, z) && rd.name !== 'Golden Acorn Way') continue;
         if (A.waterAt(x, z) || A.roadGap(x, z, 3) < 0.6) continue;
-        if (Math.abs(x) < 205 && Math.abs(z) < 205) continue;
+        if (Math.abs(x) < 150 && Math.abs(z) < 150) continue;
         // the arm reaches over the road: face the centre line
         const yaw = Math.atan2(-(p.x - x), -(p.z - z));
         K.lamp(x, z, yaw, style); n++;
@@ -382,7 +385,7 @@ function hills(){
       if (big && hh > 110) K.shp(K.T.blob, x, hh * 0.25 + hh * 0.72, z, s * 0.32, hh * 0.25, s * 0.32, 0xf2f2f2, null, rr(0, TAU));
     }
     // a belt of trees at the foot of the low hills
-    if (!big) for (let i = 0; i < n * 3; i++) { const x = rr(b.x0, b.x1), z = rr(b.z0, b.z1); if (A.roadGap(x, z, 20) > 6) K.tree(x, z, rr(1.0, 1.6), R() < 0.6 ? 'pine' : 'round', false); }
+    if (!big) for (let i = 0; i < n * 3; i++) { const x = rr(b.x0, b.x1), z = rr(b.z0, b.z1); if (A.roadGap(x, z, 20) > 6) { const s = rr(1.0, 1.6), k = R() < 0.6 ? 'pine' : 'round'; K.deco(() => K.tree(x, z, s, k, false)); } }
   }
 }
 function forests(){
@@ -394,10 +397,10 @@ function forests(){
       let x, z; const w = b.x1 - b.x0, d = b.z1 - b.z0;
       if (s < w) { x = b.x0 + s; z = b.z0 + rr(2, 24); } else if (s < w + d) { x = b.x1 - rr(2, 24); z = b.z0 + s - w; } else if (s < 2 * w + d) { x = b.x1 - (s - w - d); z = b.z1 - rr(2, 24); } else { x = b.x0 + rr(2, 24); z = b.z1 - (s - 2 * w - d); }
       if (A.roadGap(x, z, 12) < 3) continue;
-      K.tree(x, z, rr(1.2, 2.0), 'pine', false);
+      const sc = rr(1.2, 2.0); K.deco(() => K.tree(x, z, sc, 'pine', false));
     }
     const n = Math.round((b.x1 - b.x0) * (b.z1 - b.z0) / 2600);
-    for (let i = 0; i < n; i++) K.tree(rr(b.x0 + 25, b.x1 - 25), rr(b.z0 + 25, b.z1 - 25), rr(1.3, 2.2), 'pine', false);
+    for (let i = 0; i < n; i++) { const x = rr(b.x0 + 25, b.x1 - 25), z = rr(b.z0 + 25, b.z1 - 25), sc = rr(1.3, 2.2); K.deco(() => K.tree(x, z, sc, 'pine', false)); }
   }
 }
 

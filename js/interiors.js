@@ -1315,7 +1315,7 @@ function buildBank(HX){
     shelfUnit(WBS, 93.0, 100.6, -0.27, -0.95, (y) => {
       for (let x = 93.2; x < 100.4; x += 0.36) for (let k = 0; k < 3; k++) {
         b.box(x, x + 0.32, y + k * 0.13, y + k * 0.13 + 0.12, -22.92, -22.5, 0x9cc59a);
-        b.box(x + 0.12, x + 0.2, y + k * 0.13, y + k * 0.13 + 0.121, -22.93, -22.49, 0xf7f3ea);
+        b.box(x + 0.12, x + 0.2, y + k * 0.13 + 0.003, y + k * 0.13 + 0.126, -22.93, -22.49, 0xf7f3ea);   // the paper band, clearly proud of the bundle (1 mm flickered)
         b.quad(R('note'), x + 0.16, y + k * 0.13 + 0.06, -22.945, 0.3, 0.11, 'n');
       }
     });
