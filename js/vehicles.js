@@ -39,6 +39,8 @@ const STATS = {
   getaway: { m: 1250, hl: 2.42, acc: 9.5, vmax: 44, mu: 1.5, assist: 0.6, eng: { idle: 30, red: 140, filt: 700 } },
   police: { m: 1550, hl: 2.3, acc: 9.6, vmax: 42, mu: 1.5, brake: 17, assist: 0.7, eng: { idle: 32, red: 150, filt: 800 } },
   sports: { m: 1150, hl: 2.3, hw: 1.02, a: 1.3, b: 1.32, acc: 11.5, vmax: 52, mu: 1.62, steer: 0.56, assist: 0.6, gears: 6, eng: { idle: 48, red: 230, filt: 1500 } },
+  // the Acorn Speedway race cars: light, sticky, fast (and loud)
+  racer: { m: 900, hl: 2.35, hw: 1.08, a: 1.32, b: 1.34, cgH: 0.42, acc: 14.5, vmax: 64, brake: 22, mu: 2.05, steer: 0.52, sens: 17, assist: 0.72, hb: 0.32, gears: 6, eng: { idle: 60, red: 300, filt: 2400, vol: 1.15 } },
   van: { m: 2100, hl: 2.35, hw: 1.02, a: 1.4, b: 1.4, cgH: 0.9, acc: 5.8, vmax: 31, mu: 1.22, steer: 0.58, eng: { idle: 30, red: 120, filt: 700 } },
   icecream: { m: 2300, hl: 2.35, hw: 1.02, a: 1.4, b: 1.4, cgH: 1.0, acc: 4.8, vmax: 27, mu: 1.16, steer: 0.58, eng: { idle: 30, red: 115, filt: 650 } },
   pickup: { m: 1900, hl: 2.32, hw: 1.02, a: 1.4, b: 1.44, cgH: 0.7, acc: 7, vmax: 35, mu: 1.32, eng: { idle: 28, red: 125, filt: 650 } },
@@ -95,6 +97,7 @@ const pac = (a) => Math.sin(1.35 * Math.atan(9 * a));
 // ================================================================ driving
 function drive(c, thr, steer, hand, dt){
   if (!c || c.remote || !c.pos) return;
+  if (c.air) { if (HX.AIR && HX.AIR.fly) HX.AIR.fly(c, thr, steer, hand, dt); return; }      // planes and helicopters fly themselves (js/aircraft.js)
   const t0 = now();
   const P = phys(c), S = P.S;
   sync(c, P);
@@ -327,9 +330,10 @@ function collide(dt){
   const t0 = now();
   const cars = HX.cars;
   // cars nobody drove this tick still roll, slide and stop
-  for (let i = 0; i < cars.length; i++) { const c = cars[i]; if (c.remote) continue; const P = phys(c); if (P.driven !== TICK) drive(c, 0, 0, true, dt); }
+  for (let i = 0; i < cars.length; i++) { const c = cars[i]; if (c.remote || c.air) continue; const P = phys(c); if (P.driven !== TICK) drive(c, 0, 0, true, dt); }
   for (let i = 0; i < cars.length; i++) {
-    const c = cars[i], P = phys(c);
+    const c = cars[i]; if (c.air) continue;
+    const P = phys(c);
     if (c.remote) {
       // another page moves it: our view of its velocity comes from its snapshots; it doesn't move for us
       const fx = -Math.sin(c.h), fz = -Math.cos(c.h);
@@ -342,9 +346,10 @@ function collide(dt){
   // vehicles against each other (two passes settle piles)
   pairs.length = 0;
   for (let i = 0; i < cars.length; i++) {
-    const a = cars[i], Pa = a.ph;
+    const a = cars[i], Pa = a.ph; if (a.air) continue;
     for (let j = i + 1; j < cars.length; j++) {
-      const b = cars[j], Pb = b.ph, R = Pa.S.R + Pb.S.R;
+      const b = cars[j], Pb = b.ph; if (b.air) continue;
+      const R = Pa.S.R + Pb.S.R;
       if (Math.abs(a.pos.x - b.pos.x) > R || Math.abs(a.pos.z - b.pos.z) > R) continue;
       if (a.remote && b.remote) continue;
       pairs.push(a, b);
@@ -374,7 +379,7 @@ function collide(dt){
   PERF.props += now() - tp;
   // after the pushes: the public fields, damage, water
   for (let i = 0; i < cars.length; i++) {
-    const c = cars[i], P = c.ph;
+    const c = cars[i], P = c.ph; if (c.air) continue;
     if (!c.remote) {
       finish(c, P);
       // a remote bike's crash into a wall is ours to judge on the host (its riders' seats are the host's)
@@ -807,12 +812,13 @@ function localEdge(){
   const ps = G().players; if (!ps.length || !HX.roads.nearestNode) return null;
   const p = pickA(ps), q = p.car ? p.car.pos : p.pos, a = rnd(0, TAU), d = rnd(95, 210);
   const n = HX.roads.nearestNode(q.x + Math.cos(a) * d, q.z + Math.sin(a) * d);
-  return n && n.links && n.links.length ? pickA(n.links).e : null;
+  const e = n && n.links && n.links.length ? pickA(n.links).e : null;
+  return e && e.kind === 'track' ? null : e;      // (the speedway is for racing: no traffic on it)
 }
 function spawnTrafficCar(){
   const R = HX.roads;
   for (let tries = 0; tries < 14; tries++) {
-    const e = tries < 10 ? localEdge() : randomEdge(); if (!e || e.len < 12) continue;
+    const e = tries < 10 ? localEdge() : randomEdge(); if (!e || e.len < 12 || e.kind === 'track') continue;
     const t = rnd(0.15, 0.85), fwd = Math.random() < 0.5;
     const a = fwd ? e.a : e.b, b = fwd ? e.b : e.a, ux = (b.x - a.x) / e.len, uz = (b.z - a.z) / e.len, lane = e.lane || 3.5;
     const x = a.x + (b.x - a.x) * t - uz * lane, z = a.z + (b.z - a.z) * t + ux * lane;
@@ -898,14 +904,17 @@ function populateInner(dt){
   const maxParked = lowQ ? 12 : 26;
   // (parked cars leave room under the cap for the traffic and the police)
   if (parked >= maxParked || cars.length >= cap - 8) return;
-  // look at a handful of spots each time
-  for (let k = 0; k < 24 && parked < maxParked; k++) {
-    const i = Math.floor(Math.random() * spots.length), sp = spots[i];
+  // the speedway's pit boxes every time (a dozen of them), then a handful of the rest at random
+  if (!POP.pits || POP.pitsFor !== spots) { POP.pits = []; spots.forEach((sp, i) => { if (sp.kind === 'pit') POP.pits.push(i); }); POP.pitsFor = spots; }
+  const look = POP.pits.concat(Array.from({ length: 24 }, () => Math.floor(Math.random() * spots.length)));
+  for (let k = 0; k < look.length && parked < maxParked + POP.pits.length; k++) {
+    const i = look[k], sp = spots[i];
     if (sp.car && HX.cars.indexOf(sp.car) < 0) sp.car = null;
-    if (sp.car || hash1(i) > 0.42) continue;
+    const pit = sp.kind === 'pit';
+    if (sp.car || (!pit && hash1(i) > 0.42)) continue;
     const d = nearestPlayerD(sp.x, sp.z);
-    if (d < 40 || d > 150 || !clearAt(sp.x, sp.z, 4.5) || seen(sp.x, sp.z)) continue;
-    const c = HX.makeCar(spotModel(i), sp.x, sp.z, sp.h || 0);
+    if (pit ? d > 320 || !clearAt(sp.x, sp.z, 3) : d < 40 || d > 150 || !clearAt(sp.x, sp.z, 4.5) || seen(sp.x, sp.z)) continue;
+    const c = HX.makeCar(pit ? 'race:racer:' + (i % 8) : spotModel(i), sp.x, sp.z, sp.h || 0);
     c.vspot = sp; sp.car = c; parked++;
   }
 }
@@ -913,6 +922,7 @@ function populateInner(dt){
 function cruise(c, dt){
   const ai = c.ai, P = phys(c);
   if (c.wreck) { drive(c, 0, 0, true, dt); return; }
+  if (ai.driverDead) { drive(c, 0, 0, false, dt); return; }      // shot through the glass: it rolls on, nobody steering
   ai.honkT -= dt;
   if (ai.stunT > 0) {
     // knocked: stop, collect yourself, give them a piece of your horn
@@ -1510,7 +1520,7 @@ function propsFrame(dt){
 function bodyVsCars(pos, onHit){
   const cars = HX.cars;
   for (let i = 0; i < cars.length; i++) {
-    const c = cars[i]; if (c.pos.y < -0.8) continue;
+    const c = cars[i]; if (c.pos.y < -0.8 || (c.air && c.pos.y > 1.5)) continue;      // (not an aircraft overhead)
     const S = c.ph ? c.ph.S : statsFor(c), R = S.R + 0.6;
     const dx = pos.x - c.pos.x, dz = pos.z - c.pos.z;
     if (dx > R || dx < -R || dz > R || dz < -R) continue;
@@ -1556,6 +1566,110 @@ function runners(dt){
   }
 }
 
+// ================================================================ shots through the glass: cracks, and the driver
+// (the core says where on the car a bullet landed and whether it went through the cabin's glass: 'carshot' on the page
+//  that fired, 'driverhit' on the host, which decides)
+let crackTex = null, crackMat = null, crackGeo = null;
+function crackMaterial(){
+  if (crackMat) return crackMat;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128; const x = cv.getContext('2d');
+  x.translate(64, 64); x.strokeStyle = 'rgba(255,255,255,0.95)'; x.lineCap = 'round';
+  for (let i = 0; i < 11; i++) {                      // rays out from the hole, kinking as they go
+    let a = i / 11 * Math.PI * 2 + rnd(-0.2, 0.2), r = 3, px = 0, py = 0; x.lineWidth = 1.6; x.beginPath(); x.moveTo(0, 0);
+    while (r < 60) { r += rnd(6, 14); a += rnd(-0.35, 0.35); const nx = Math.cos(a) * r, ny = Math.sin(a) * r; x.lineTo(nx, ny); px = nx; py = ny; }
+    x.stroke(); void px; void py;
+  }
+  for (const r of [10, 22, 36]) { x.lineWidth = 1; x.beginPath(); for (let k = 0; k <= 14; k++) { const a = k / 14 * Math.PI * 2, rr2 = r + rnd(-3, 3); if (k) x.lineTo(Math.cos(a) * rr2, Math.sin(a) * rr2); else x.moveTo(Math.cos(a) * rr2, Math.sin(a) * rr2); } x.stroke(); }
+  x.fillStyle = 'rgba(30,30,30,0.9)'; x.beginPath(); x.arc(0, 0, 3.5, 0, Math.PI * 2); x.fill();
+  crackTex = new T.CanvasTexture(cv);
+  crackMat = new T.MeshBasicMaterial({ map: crackTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, side: T.DoubleSide });
+  crackGeo = new T.PlaneGeometry(0.55, 0.55);
+  return crackMat;
+}
+function onCarShot(ev){
+  if (!ev || !ev.car || !ev.glass || !ev.car.v || !ev.pos) return;
+  const c = ev.car, body = c.v.body || c.v.group; if (!body) return;
+  c._cracks = c._cracks || [];
+  if (c._cracks.length >= 4 || !near(c.pos.x, c.pos.z, 90)) return;
+  try {
+    const m = new T.Mesh(crackGeo || (crackMaterial(), crackGeo), crackMaterial());
+    body.updateMatrixWorld(true);
+    const wp = ev.pos.clone(), look = ev.pos.clone().addScaledVector(ev.dir, -1);
+    body.add(m); m.position.copy(body.worldToLocal(wp.clone())); m.lookAt(look); m.rotateZ(rnd(0, Math.PI * 2));
+    m.renderOrder = 3; c._cracks.push(m);
+    if (HX.tone && near(c.pos.x, c.pos.z, 40)) HX.tone(2400, 0.05, { type: 'square', vol: 0.03, slide: 1400 });
+  } catch (e) { /* a crack is only looks */ }
+}
+const DEADD = new Set();
+function onDriverHit(ev){
+  if (!G().host || !ev || !ev.car) return;
+  const c = ev.car;
+  if (c.seats && c.seats[0] !== null && c.seats[0] !== undefined) return;        // a player's at the wheel: their own health
+  if (!c.ai || c.ai.driverDead || c.wreck) return;
+  // a police car has a crew: the driver goes first, the car rolls on when nobody's left at the wheel
+  if (c.ai.pol && c.crew > 1 && Math.random() < 0.5) { c.crew--; HX.fire('driverdown', { car: c, by: ev.by, cop: true, still: true }); return; }
+  c.ai.driverDead = true; if (c.ai.pol) c.crew = 0;
+  c.siren = false; DEADD.add(c.id);
+  if (c.v && c.v.bike) { c.fallen = true; }
+  HX.fire('driverdown', { car: c, by: ev.by, cop: !!c.ai.pol });
+}
+// ---------------- riders and drivers in the traffic near you (the players sit in their own seats)
+const RIDERS = new Map(), RPOOL = [];
+const RKINDS = ['panda', 'bear', 'cat', 'duck', 'jack', 'shepherd'];
+function riderFor(c){
+  let r = RIDERS.get(c);
+  if (r) return r;
+  const m = RPOOL.pop() || (() => { const mm = HX.buildCritter(pickA(RKINDS), HX.PALS[Math.floor(Math.random() * HX.PALS.length)]); if (mm.gunRig) mm.gunRig.visible = false; return mm; })();
+  const seats = (c.v && c.v.seats) || HX.SEATS;
+  const body = c.v.body || c.v.group;
+  body.add(m.group); m.group.position.copy(seats[0]); m.group.rotation.set(0, 0, 0); m.group.visible = true;
+  r = { m, c }; RIDERS.set(c, r);
+  return r;
+}
+function dropRider(c){
+  const r = RIDERS.get(c); if (!r) return;
+  RIDERS.delete(c);
+  if (r.m.group.parent) r.m.group.parent.remove(r.m.group);
+  r.m.group.rotation.set(0, 0, 0);
+  if (RPOOL.length < 16) RPOOL.push(r.m);
+}
+let riderT = 0;
+function npcRiders(dt){
+  if (!HX.buildCritter || !HX.PALS) return;
+  riderT -= dt;
+  if (riderT <= 0) {
+    riderT = 0.5;
+    // who gets one: AI vehicles near a camera, bikes first (you'd see an empty bike), then cars
+    const lowQ = low(), cand = [];
+    for (const c of HX.cars) {
+      const player = c.seats && c.seats.some((q) => q !== null && q !== undefined);
+      const driven = c.ai && !c.vspot && c.ai.mode !== 'parked' && c.ai.mode !== 'idle' && c.ai.mode !== 'block' && !(c.ai.pol && c.crew <= 0 && !c.ai.driverDead);
+      if (player || !driven || c.wreck || !c.v || c.air) { if (RIDERS.has(c)) dropRider(c); continue; }
+      const d = nearestCamD(c.pos.x, c.pos.z);
+      if (d > (c.v.bike ? 90 : 55)) { if (RIDERS.has(c)) dropRider(c); continue; }
+      cand.push([d - (c.v.bike ? 1000 : 0), c]);
+    }
+    cand.sort((a, b) => a[0] - b[0]);
+    const maxN = lowQ ? 5 : 12;
+    cand.forEach(([, c], i) => { if (i < maxN) riderFor(c); else if (RIDERS.has(c)) dropRider(c); });
+    for (const c of [...RIDERS.keys()]) if (HX.cars.indexOf(c) < 0) dropRider(c);
+  }
+  // pose them: sitting, leaning on a bike, slumped when shot
+  for (const [c, r] of RIDERS) {
+    const m = r.m, vt = c.v.vtype;
+    m.body.position.y = 0;
+    if (c.v.bike) {
+      const lean = vt === 'chopper' ? 0.08 : vt === 'scooter' ? 0.02 : -0.32;
+      m.body.rotation.x = lean;
+      if (m.feet) m.feet.forEach((ft, i) => { const sg = i ? 1 : -1; if (vt === 'scooter') ft.position.set(0.14 * sg, -0.24, -0.34); else if (vt === 'chopper') ft.position.set(0.3 * sg, -0.12, -0.62); else ft.position.set(0.26 * sg, -0.12, -0.06); });
+    } else {
+      m.body.rotation.x = 0;
+      if (m.feet) m.feet.forEach((ft) => { ft.position.z = -0.3; ft.position.y = 0.15; });
+    }
+    if (c.ai && c.ai.driverDead) { m.group.rotation.x = c.v.bike ? 1.2 : 0.55; m.group.rotation.z = c.v.bike ? 0.4 : 0.25; }
+  }
+}
+
 // ================================================================ the module
 function init(hx){
   HX = hx; T = HX.THREE;
@@ -1564,6 +1678,7 @@ function init(hx){
   const VEH = HX.VEH;
   VEH.drive = drive; VEH.collide = collide; VEH.bodyVsCars = bodyVsCars; VEH.populate = populate;
   VEH.steer = steer; VEH.follow = follow; VEH.stats = statsFor; VEH.honk = honk; VEH.phys = phys; VEH.sound = true;
+  VEH.hasRider = (c) => RIDERS.has(c);
   VEH.vel = (c) => { const P = phys(c); return { x: P.vx, z: P.vz, w: P.w }; };
   VEH.push = (c, ix, iz) => { if (c.remote) return; const P = phys(c); P.vx += ix / P.S.m; P.vz += iz / P.S.m; };
   // the people pushers other modules reach through HX use ours too
@@ -1572,6 +1687,7 @@ function init(hx){
   HX.aiFollow = follow;
   HX.props = { add: addProp, kinds: Object.keys(PK), list: PSET.all, near: (x, z, r) => propsNear(x, z, r).slice(), break: (h, dirx, dirz, spd) => { const ps = h.segs || [h]; for (const p of ps) if (p.state < 2) breakProp(p, (dirx || 0) * (spd || 8), (dirz || 1) * (spd || 8), spd || 8, null, p.x, p.z); } };
   HX.on('carjack', bail);
+  HX.on('carshot', onCarShot); HX.on('driverhit', onDriverHit);
   HX.on('menu', () => { for (const b of BODIES.slice()) if (b.kind !== 'prop') dropBody(b); GEYSERS.length = 0; });
   window.addEventListener('keydown', hornKey);
 }
@@ -1586,6 +1702,7 @@ function frame(hx, dt){
   if (g.phase === 'play') {
     for (const c of HX.cars) carFx(c, dt);
     poseRiders(dt);
+    try { npcRiders(dt); } catch (e) { if (!npcRiders.err) { npcRiders.err = 1; console.warn('riders', e); } }
     runners(dt);
     if (Math.random() < dt * 2) repairProps();
   }
@@ -1598,11 +1715,13 @@ function netWrite(hx, x){
   const t = HX.time;
   while (BROKE.length && t - BROKE[0][3] > 1.6) BROKE.shift();
   if (BROKE.length) x.pb = BROKE.map(b => [b[0], b[1], b[2]]);
+  if (DEADD.size) { const ids = []; for (const id of DEADD) { const c = HX.cars.find((q) => q.id === id); if (c) ids.push(id); else DEADD.delete(id); } if (ids.length) x.dd = ids; }
   while (THROWN.length && t - THROWN[0][4] > 1) THROWN.shift();
   if (THROWN.length) x.th = THROWN.map(a => a.slice(0, 4));
 }
 const seenThrow = new Set();
 function netRead(hx, x){
+  if (Array.isArray(x.dd)) for (const id of x.dd) { const c = HX.cars.find((q) => q.id === id); if (c) { c.ai = c.ai || {}; c.ai.driverDead = true; } }
   if (Array.isArray(x.pb)) for (const [id, deg, sp] of x.pb) {
     const p = PROPS[id | 0]; if (!p || p.state >= 2) continue;
     const a = (+deg || 0) / 57.3, s = Math.max(3, +sp || 6);

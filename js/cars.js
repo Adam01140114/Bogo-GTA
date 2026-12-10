@@ -71,6 +71,15 @@ function makeAtlas(variant, plate){
     x.fillStyle = '#e8862e'; x.beginPath(); x.moveTo(64, 236); x.lineTo(14, 150); x.lineTo(34, 140); x.lineTo(50, 168); x.lineTo(78, 168); x.lineTo(94, 140); x.lineTo(114, 150); x.closePath(); x.fill();
     x.fillStyle = '#fbf3e4'; x.beginPath(); x.moveTo(64, 236); x.lineTo(36, 190); x.lineTo(64, 200); x.lineTo(92, 190); x.closePath(); x.fill();
     x.fillStyle = '#1b1c20'; x.beginPath(); x.arc(64, 228, 7, 0, TAU); x.fill(); x.beginPath(); x.arc(48, 186, 5, 0, TAU); x.arc(80, 186, 5, 0, TAU); x.fill();
+  } else if (variant === 'racer') {
+    const [num, sp, st] = String(plate).split('|');
+    x.fillStyle = st || '#f4f1ea'; x.fillRect(0, 64, 256, 64);
+    x.fillStyle = '#ffffff'; x.beginPath(); x.arc(44, 96, 28, 0, TAU); x.fill(); x.lineWidth = 4; x.strokeStyle = '#1b1c20'; x.stroke();
+    x.fillStyle = '#1b1c20'; x.font = 'bold 34px system-ui, sans-serif'; x.fillText(num, 44, 98);
+    x.font = 'italic bold 30px system-ui, sans-serif'; x.fillText(sp || '', 160, 98);
+    x.fillStyle = '#ffffff'; x.fillRect(0, 128, 128, 128);
+    x.beginPath(); x.arc(64, 192, 56, 0, TAU); x.fillStyle = '#ffffff'; x.fill(); x.lineWidth = 8; x.strokeStyle = '#1b1c20'; x.stroke();
+    x.fillStyle = '#1b1c20'; x.font = 'bold 64px system-ui, sans-serif'; x.fillText(num, 64, 196);
   } else if (variant === 'truck') {
     // Nutty Buns bakery: cream panel, a big bun, the name, a brown band
     x.fillStyle = '#f7ecd6'; x.fillRect(0, 64, 256, 128);
@@ -288,7 +297,11 @@ const PAL = {
   sportbike: [[0xd8342a, 0xf4f1ea], [0x2a6ad8, 0xf4f1ea], [0x8fd13a, 0x1b1c20], [0x1b1c20, 0xe8862e]].map(([b, t]) => ({ body: b, trim: t, rim: 0x2a2c30 })),
   scooter: [0x9fe3c8, 0xffd6e4, 0xf2c14e, 0x5bbad6, 0xf3efe4].map(b => ({ body: b, trim: 0xf3efe4, rim: 0xd8d8d4 })),
   chopper: [[0x1b1c20, 0xe8b84a], [0x7a1e18, 0xe8b84a], [0x2f527e, 0xf4f1ea]].map(([b, t]) => ({ body: b, trim: t, rim: 0xc8ccd2 })),
-  pbike: [{ body: 0xf6f6f2, trim: 0x1d2027, rim: 0x2a2c30 }]
+  pbike: [{ body: 0xf6f6f2, trim: 0x1d2027, rim: 0x2a2c30 }],
+  // Acorn Speedway race cars: a livery each, with its number and sponsor
+  racer: [[0xd8342a, 0xf4f1ea, 7, 'NUTSPEED'], [0x2a6ad8, 0xf6c21c, 12, 'QUACK OIL'], [0x1b1c20, 0x8fd13a, 23, 'BURROW'], [0xf6c21c, 0x1b1c20, 4, 'ACORN'],
+    [0xf2f0ea, 0x2a6ad8, 88, 'HOOT'], [0x8fd13a, 0x1b1c20, 31, 'MOOSE'], [0xe8862e, 0x1b1c20, 55, 'FOXWORTH'], [0x9a4ad8, 0xf4f1ea, 9, 'PURRFORM']]
+    .map(([b, t, num, sp]) => ({ body: b, stripe: t, rim: 0x1b1c20, num, sp }))
 };
 const TRAFFIC = [['sedan', 28], ['hatch', 20], ['taxi', 13], ['van', 12], ['pickup', 15], ['sports', 8], ['truck', 6], ['icecream', 3], ['bus', 3]];
 const BIKES = { sport: 'sportbike', scooter: 'scooter', chopper: 'chopper' };
@@ -681,6 +694,43 @@ function buildSports(pal){
   return B;
 }
 
+// an Acorn Speedway race car: low and wide, a splitter, a big wing on struts, a roof scoop, slicks, numbers on the
+// doors and the bonnet, clear glass (you see who's driving)
+function buildRacer(pal){
+  const B = newB(), I = B.info, wz = [-1.36, 1.34], ar = 0.44, ay = 0.34, W = 2.16;
+  I.wheels = [[-1.0, 0.34, -1.36], [1.0, 0.34, -1.36], [-1.03, 0.36, 1.34], [1.03, 0.36, 1.34]];
+  I.dims = [2.35, 1.08]; I.seats = [[-0.36, 0.22, 0.28], [0.4, 0.22, 0.3]];
+  I.glassClear = true; I.rearScale = 1.06; I.rearWide = 1.35; I.wheelWide = 1.2;
+  const top = [[-2.3, 0.24], [-2.38, 0.38], [-2.28, 0.5], [-1.7, 0.62], [-0.72, 0.72], [0.6, 0.78], [1.7, 0.76], [2.24, 0.72], [2.3, 0.48], [2.22, 0.24]];
+  closedBody(B, { top, wz, ar, ay, w: W, cab: { zf: -0.68, yb: 0.72, zft: 0.02, yt: 1.12, zrt: 0.78, zr: 1.66, w: 1.5, cp: 0.3 }, roof: pal.body, archHex: 0x1b1c20 }, pal);
+  hood(B, -1.7, 0.625, -0.78, 0.71, 1.7, pal.body);
+  for (const s of [-1, 1]) {
+    // the livery band and the number on the doors
+    B.paint.add(xf(quad(1.5, 0.3), s * 1.085, 0.5, 0.05, 0, s * Math.PI / 2, 0), 0xffffff, uvRect(R_B));
+    // side skirts and vents
+    B.matte.add(xf(box(0.06, 0.08, 2.3), s * 1.06, 0.2, 0), 0x1b1c20);
+    B.matte.add(xf(sbox(0.04, 0.16, 0.4, 0.012), s * 1.09, 0.48, -1.0), 0x141518);
+  }
+  // the bonnet roundel, the stripes over the top
+  B.paint.add(xf(quad(0.5, 0.5), 0, 0.735, -1.25, -Math.PI / 2 + 0.09, 0, 0), 0xffffff, uvRect(R_C));
+  for (const s of [-1, 1]) { B.paint.add(xf(box(0.14, 0.012, 0.6), s * 0.18, 1.255, 0.4), pal.stripe); B.paint.add(xf(box(0.14, 0.012, 0.5), s * 0.18, 0.79, 1.95), pal.stripe); }
+  // splitter, diffuser, the wing on its struts, a roof scoop
+  B.matte.add(xf(box(2.1, 0.04, 0.32), 0, 0.17, -2.36), 0x1b1c20);
+  B.matte.add(xf(box(1.8, 0.16, 0.24), 0, 0.26, 2.3), 0x1b1c20);
+  tag('spoiler', () => {
+    for (const s of [-1, 1]) B.matte.add(xf(box(0.05, 0.34, 0.1), s * 0.55, 0.92, 2.08), 0x1b1c20);
+    B.paint.add(xf(sbox(2.0, 0.06, 0.42, 0.02), 0, 1.11, 2.12, 0.1, 0, 0), pal.stripe);
+    for (const s of [-1, 1]) B.matte.add(xf(box(0.03, 0.26, 0.5), s * 1.01, 1.08, 2.12), pal.body);
+  });
+  B.matte.add(xf(sbox(0.34, 0.14, 0.5, 0.03), 0, 1.18, 0.35), 0x1b1c20);
+  noseTail(B, I, { zf: -2.36, zr: 2.28, head: [[-0.72, 0.46], [0.72, 0.46]], hw: 0.4, hh: 0.08, tail: [[-0.74, 0.6], [0.74, 0.6]], tw: 0.4, th: 0.07, gw: 1.3, gh: 0.14, gy: 0.32, plateY: 0.36, bumper: 0x1b1c20 });
+  for (const s of [-1, 1]) B.chrome.add(xf(cyl(0.06, 0.06, 0.24, 8), s * 0.3, 0.26, 2.32, Math.PI / 2, 0, 0), 0x9a9ea6);
+  mirrors(B, -0.55, 0.88, 1.6, pal.body);
+  headGlow(B, I.head, -2.4, true);
+  tailGlow(B, I.tail, 2.32);
+  return B;
+}
+
 // a Nutty Buns box truck: a snub cab and a big cream box with the bakery's livery
 function buildTruck(pal){
   const B = newB(), I = B.info, W = 2.36, ay = 0.54, ar = 0.6;
@@ -891,6 +941,7 @@ function template(variant, pi){
   else if (variant === 'hatch') B = buildHatch(pal);
   else if (variant === 'van' || variant === 'icecream') B = buildVan(pal, variant);
   else if (variant === 'sports') B = buildSports(pal);
+  else if (variant === 'racer') B = buildRacer(pal);
   else if (variant === 'truck') B = buildTruck(pal);
   else if (variant === 'bus') B = buildBus(pal);
   else if (isBikeV(variant)) B = buildBike(pal, variant);
@@ -938,7 +989,7 @@ function build(kind, HX){
   const model = base === 'getaway' ? 'getaway' : base === 'police' ? (variant === 'pbike' ? 'police:bike' : 'police') : base + ':' + (base === 'bike' ? bikeName : variant) + ':' + pi;
   const tpl = template(variant, pi), I = tpl.info, G = tpl.geo, isBike = !!I.bike;
   const group = new T.Group(), body = new T.Group(); group.add(body);
-  const plate = variant === 'getaway' ? 'NUT JOB' : variant === 'police' || variant === 'pbike' ? 'PD ' + Math.floor(rnd(10, 99)) : randPlate();
+  const plate = variant === 'getaway' ? 'NUT JOB' : variant === 'police' || variant === 'pbike' ? 'PD ' + Math.floor(rnd(10, 99)) : variant === 'racer' ? (() => { const q = PAL.racer[pi]; return q.num + '|' + q.sp + '|#' + q.stripe.toString(16).padStart(6, '0'); })() : randPlate();
   const atlas = makeAtlas(variant, plate);
   const paint = new T.MeshStandardMaterial({ map: atlas, vertexColors: true, roughness: variant === 'van' || variant === 'truck' || variant === 'bus' ? 0.5 : 0.32, metalness: 0.12, flatShading: true, envMap: S.env, envMapIntensity: 0.55 });
   const tail = new T.MeshStandardMaterial({ color: new T.Color(0x8a1410).convertSRGBToLinear(), emissive: new T.Color(0xff2a18).convertSRGBToLinear(), emissiveIntensity: 0.35, roughness: 0.3, flatShading: true });
