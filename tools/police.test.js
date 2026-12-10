@@ -75,7 +75,12 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
 
     // 4. roadblocks at 4 stars, spike strips at 5 (they pop tyres)
     await ev(() => window.HeistPolice.debug.setStars(4));
-    // (a roadblock goes up on the road ahead of where the crew is heading: drive west along Route 9 first)
+    // (a roadblock goes up on the road ahead of where the crew is heading: drive west along Route 9 first;
+    //  the traffic there is cleared: drivers rightly stop for a car coming at them on their side of the road)
+    // (the indoors check stood us in the bank: that's arriving at it, and its cutscene holds the controls: skip it)
+    await ev(() => { const HX = window.HX; for (let i = 0; i < 5 && HX.cine; i++) if (HX.Cinema && HX.Cinema.skip) HX.Cinema.skip(); });
+    for (let i = 0; i < 30 && (await ev(() => !!(window.HX.cine && window.HX.cine.lockInput))); i++) await H.sleep(200);
+    await ev(() => { const HX = window.HX; for (const c of HX.cars.slice()) if (c.ai && c.ai.mode === 'cruise' && Math.hypot(c.pos.x + 300, c.pos.z) < 260) HX.removeCar(c); });
     await carAt(-214, 4.5, Math.PI / 2);
     await ev(() => window.__AP.set(7, 1)); await H.sleep(1800);
     await ev(() => window.HeistPolice.debug.block(false));
