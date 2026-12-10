@@ -246,6 +246,8 @@ body.driving.passenger #tReload,body.driving.passenger #tSwap{display:block}
 <script src="js/aircraft.js"></script>
 <script src="js/nature.js"></script>
 <script src="js/wrap.js"></script>
+<script src="js/endless.js"></script>
+<script src="js/run.js"></script>
 <script>
 (() => {
 const $ = (id) => document.getElementById(id);
@@ -881,6 +883,9 @@ function engineSound(speed, on){
 const ROADS = [-120, -60, 0, 60, 120], RHALF = 7, EDGE = 134;
 // the whole world (the city is the middle of it): nothing walks or drives past this
 const WORLD_HALF = 1100;
+// the endless world (js/endless.js): made up as you drive, no edge; ?classic for the hand-made one; ?seed=N to pick it
+const ENDLESS = !/[?&]classic\b/.test(location.search);
+const SEED_Q = /[?&]seed=(\d+)/.exec(location.search);
 const BLOCKS = [-90, -30, 30, 90];
 let rng = seeded(7331);
 const rr = (a, b) => a + rng() * (b - a);
@@ -898,6 +903,14 @@ function addBox(x0, x1, z0, z1, y1, y0){
     }
   }
   return b;
+}
+// take a box away again (js/endless.js: its chunk is thrown away)
+function removeBox(b){
+  const i = boxes.indexOf(b); if (i >= 0) { boxes[i] = boxes[boxes.length - 1]; boxes.pop(); }
+  for (let gi = Math.floor(b.x0 / BOX_CELL); gi <= Math.floor(b.x1 / BOX_CELL); gi++) for (let gj = Math.floor(b.z0 / BOX_CELL); gj <= Math.floor(b.z1 / BOX_CELL); gj++) {
+    const l = boxGrid.get(gi + ',' + gj); if (!l) continue; const k = l.indexOf(b); if (k >= 0) l.splice(k, 1); if (!l.length) boxGrid.delete(gi + ',' + gj);
+  }
+  b.off = true;
 }
 let stamp = 0;
 const nearList = [];
@@ -927,7 +940,7 @@ function pushOut(p, r, y){
     hit = true;
   }
   // the world's edge: a wall, unless the world wraps round (js/wrap.js moves you across; this is only its safety net)
-  const lim = HX.wrap && HX.wrap.on ? WORLD_HALF + 600 : WORLD_HALF;
+  const lim = ENDLESS ? Infinity : HX.wrap && HX.wrap.on ? WORLD_HALF + 600 : WORLD_HALF;
   if (Math.abs(p.x) > lim || Math.abs(p.z) > lim) { p.x = clamp(p.x, -lim, lim); p.z = clamp(p.z, -lim, lim); hit = true; }
   return hit;
 }
@@ -1910,6 +1923,7 @@ function unloadCops(c){
 // Ordinary cars drive the right-hand lanes, turning at random at each crossing, and stop for
 // whatever is in front of them.
 function spawnTraffic(){
+  if (ENDLESS || !NODES.length) return;          // (the endless world: js/vehicles.js brings the traffic)
   for (let k = 0; k < 7; k++) {
     const near = NODES.filter(q => Math.hypot(q.x, q.z) < 160 && q.links.length);
     const n = pick(near.length ? near : NODES), m = pick(nbrs(n)), dl = Math.hypot(m.x - n.x, m.z - n.z) || 1, ux = (m.x - n.x) / dl, uz = (m.z - n.z) / dl, f = rand(0.3, 0.7);
@@ -1954,7 +1968,9 @@ const STEPS = {
   lose: { obj: () => 'Lose the cops', at: null },
   home: { obj: () => 'Drive home', at: () => HOME.drive },
   stash: { obj: () => 'Stash the cash in your bedroom safe', at: () => HOME.safe },
-  done: { obj: () => 'Mission complete', at: null }
+  done: { obj: () => 'Mission complete', at: null },
+  // the escape run (the endless world): no destination, just the score (js/run.js)
+  run: { obj: () => HX.RUN ? HX.RUN.hud() : 'Escape the cops!', at: null }
 };
 const STEP_LIST = Object.keys(STEPS);
 const LOSE_T = 12;     // seconds out of sight to lose the cops
@@ -2033,6 +2049,7 @@ function missionTick(dt){
       break;
     }
     case 'home': if (c.pos.distanceTo(HOME.drive) < 11 && Math.abs(c.speed) < 6) setStep('stash'); break;
+    case 'run': break;                    // (js/run.js keeps the score; js/police.js the pressure)
   }
   // the cash: whoever walks over a bag in the open vault picks it up
   if (G.vaultOpen) G.bags.forEach((taken, i) => {
@@ -2045,6 +2062,7 @@ function missionTick(dt){
 }
 function failMission(why){
   if (G.phase !== 'play') return;
+  if (HX.RUN) HX.RUN.stop();
   G.phase = 'fail'; G.fail = why; sfx.over();
   showEnd();
 }
@@ -2076,6 +2094,20 @@ function resetTo(cp){
     if (p.car) { p.car = null; p.seat = -1; }
     scene.add(p.m.group); p.m.group.rotation.set(0, 0, 0);
     p.hp = p.maxHp; p.down = false; p.revT = 0; p.vel.set(0, 0, 0); p.reload = 0; p.ammo = CARRY.map(i => WEAPONS[i].mag);
+  }
+  if (cp === 'E') {
+    // the escape run: a new world from the seed, the crew in the car on a street in town, the police on their way
+    if (HX.ENDLESS) HX.ENDLESS.setSeed(G.runSeed);
+    const st = HX.ENDLESS ? HX.ENDLESS.startAt(0, 0) : null;
+    const sx = st ? st.x : 0, sz = st ? st.z : 0, sh = st ? st.h : 0;
+    G.car = makeCar('getaway', sx, sz, sh, 0);
+    G.vault = 0; G.vaultOpen = false; G.bags = [false, false, false, false]; G.carry = [0, 0];
+    G.players.forEach((p, i) => { p.pos.set(sx, 0, sz); seatPlayer(p, G.car, i); });
+    G.step = 'run'; G.missionT = 0; G.alarm = true; G.stars = 1; G.policeT = 4; G.lastKnown.set(sx, 0, sz); G.lastSeen = 0;
+    if (HX.RUN && G.host) HX.RUN.start();
+    for (const p of G.players) { p.snaps = null; p.prev.copy(p.pos); if (isLocal(p)) { p.toasts.length = 0; toastFor(p, 'Escape the cops!', 'Survive as long as you can'); } }
+    HX.fire('start');
+    return;
   }
   if (cp === 'A') {
     G.car = makeCar('getaway', HOME.drive.x, HOME.drive.z, 0, 0);
@@ -2217,7 +2249,7 @@ function netTick(){
 function onNet(m){
   if (!m || typeof m !== 'object') return;
   if (m.t === 'hello') { const first = NET.them.ch === null; NET.them.ch = clamp(m.ch | 0, 0, CHARS.length - 1); if (first) netSend({ t: 'hello', ch: netMine }); paintNet(); return; }
-  if (m.t === 'start' && !G.host && G.phase === 'menu') { startGame('online', m.chars); return; }
+  if (m.t === 'start' && !G.host && G.phase === 'menu') { startGame('online', m.chars, m.seed); return; }
   if (G.phase === 'menu') return;
   const them = G.players.find(p => p.remote);
   if (m.t === 'me' && them) applyMe(them, m);
@@ -2232,7 +2264,7 @@ function onNet(m){
   }
   else if (m.t === 'carhit' && G.host) { const c = cars.find(q => q.id === m.cid) || G.car; if (c) carHurt(c, clamp(+m.d || 0, 0, 300)); }
   else if (m.t === 'ouch' && !G.host) { const me = G.players.find(p => !p.remote); if (me) hurtPlayer(me, clamp(+m.d || 0, 0, 100)); }
-  else if (m.t === 'reset' && !G.host) { resetTo(m.cp); hideEnd(); }
+  else if (m.t === 'reset' && !G.host) { if (m.seed) G.runSeed = m.seed; resetTo(m.cp); hideEnd(); }
   else if (m.t === 'again' && !G.host) { resetTo('A'); hideEnd(); startIntro(); }
 }
 function applyMe(p, m){
@@ -2884,11 +2916,12 @@ function joinCode(code){
 $('netJoin').onclick = () => joinCode($('netCode').value);
 $('netCode').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinCode($('netCode').value); });
 $('netBack').onclick = () => { if (NET.sock && NET.code) NET.sock.emit('leave'); NET.code = ''; NET.here = false; NET.them.ch = null; show('menuScr'); };
-$('netGo').onclick = () => { const chars = [netMine, NET.them.ch]; netSend({ t: 'start', chars }); startGame('online', chars); };
+$('netGo').onclick = () => { const chars = [netMine, NET.them.ch], seed = Math.floor(Math.random() * 1e6) + 1; netSend({ t: 'start', chars, seed }); startGame('online', chars, seed); };
 
 // ---------------------------------------------------------------- starting, pausing, ending
-function startGame(m, chars){
+function startGame(m, chars, seed){
   initAudio();
+  G.runSeed = seed || (Math.floor(Math.random() * 1e6) + 1);
   G.mode = m; G.net = m === 'online'; G.host = !G.net || NET.slot === 0; G.paused = false; NET.off = null; NET.tick = 0;
   G.kills = 0; G.missionT = 0; G.carry = [0, 0]; G.bags = [false, false, false, false]; G.cp = 'A';
   for (const p of G.players) removePlayer(p);
@@ -2903,8 +2936,8 @@ function startGame(m, chars){
   for (const p of G.players) if (isLocal(p)) buildHud(p);
   layoutViews();
   show(null); $('touch').hidden = !isTouch;
-  resetTo('A');
-  startIntro();
+  if (ENDLESS) resetTo('E');
+  else { resetTo('A'); startIntro(); }
 }
 function togglePause(){
   if (G.phase !== 'play') return;
@@ -2917,9 +2950,10 @@ $('retryBtn').onclick = () => { G.paused = false; show(null); retry(); };
 $('quitBtn').onclick = () => quitToMenu();
 function retry(){
   if (!G.host) return;
-  const cp = G.cp;
+  const cp = ENDLESS ? 'E' : G.cp;
+  if (cp === 'E') G.runSeed = Math.floor(Math.random() * 1e6) + 1;       // (a new world every run)
   resetTo(cp);
-  if (G.net) netSend({ t: 'reset', cp });
+  if (G.net) netSend({ t: 'reset', cp, seed: G.runSeed });
   hideEnd();
 }
 function showEnd(){
@@ -2929,6 +2963,20 @@ function showEnd(){
   $('endTitle').textContent = done ? 'Mission complete!' : why === 'busted' ? 'Busted!' : why === 'wreck' ? 'Car wrecked' : why === 'left' ? 'Your partner left' : 'Wasted';
   $('endSub').textContent = done ? 'The Acorn Bank Job' : why === 'busted' ? 'The cops got their paws on you.' : why === 'wreck' ? 'The getaway car is a smoking pile.' : why === 'left' ? 'The other player closed the game.' : 'The whole crew is down.';
   const mm = Math.floor(G.missionT / 60), ss = String(Math.floor(G.missionT % 60)).padStart(2, '0');
+  if (G.step === 'run' && HX.RUN) {
+    const r = HX.RUN.summary();
+    $('endTitle').textContent = why === 'busted' ? 'Busted!' : 'Wasted';
+    $('endSub').textContent = why === 'busted' ? 'They got you after ' + mm + ':' + ss + ' on wanted level ' + r.level + '.' : 'Down after ' + mm + ':' + ss + ' on wanted level ' + r.level + '.';
+    $('endStats').innerHTML = 'Score <b>' + fmt(r.score) + '</b>' + (r.newBest ? '<span style="color:#ffe08a">A new best!</span>' : '<span>Best ' + fmt(r.best) + '</span>') +
+      '<span>Cop cars wrecked: ' + r.wrecked + ' · Near misses: ' + r.near + ' · Things smashed: ' + r.smashed + '</span>';
+    const bt = $('endBtns'); bt.innerHTML = '';
+    const ad = (txt, fn, ghost) => { const b = document.createElement('button'); b.className = 'btn' + (ghost ? ' ghost' : ''); b.textContent = txt; b.onclick = fn; bt.appendChild(b); };
+    if (why === 'left') ad('Back to the menu', quitToMenu);
+    else if (!G.host) { ad('Waiting for your partner…', () => {}, true); bt.firstChild.disabled = true; ad('Quit to the menu', quitToMenu, true); }
+    else { ad('Run again', retry); ad('Back to the menu', quitToMenu, true); }
+    show('endScr');
+    return;
+  }
   $('endStats').innerHTML = done ? 'Cash stashed <b>$' + fmt(teamBags() * BAG_CASH) + '</b><span>Time ' + mm + ':' + ss + ' · Cops and guards bonked: ' + G.kills + '</span><span style="color:var(--cream-dim)">Mission 2 is on its way.</span>' : '';
   const btns = $('endBtns'); btns.innerHTML = '';
   const add = (txt, fn, ghost) => { const b = document.createElement('button'); b.className = 'btn' + (ghost ? ' ghost' : ''); b.textContent = txt; b.onclick = fn; btns.appendChild(b); };
@@ -3112,7 +3160,7 @@ window.__heist = {
 const handlers = {};
 const HX = window.HX = {
   THREE, V3, scene, renderer, canvas, sun, hemi, sky, skyMat, SUN_OFF, menuCam, introCam,
-  M, MU, mk, GEO, lin, addBox, boxes, roofs, plane, solid, wall, textTex, windowTex, tree, building, streetLamp,
+  M, MU, mk, GEO, lin, addBox, removeBox, boxes, endless: ENDLESS, endlessSeed: SEED_Q ? +SEED_Q[1] : 0, roofs, plane, solid, wall, textTex, windowTex, tree, building, streetLamp,
   rr: (a, b) => rr(a, b), rpick: (a) => rpick(a), rnd: () => rng(), clamp, rand, pick, damp, angLerp, wrapAng, TAU, fmt,
   ROADS, RHALF, EDGE, BLOCKS, NODES, nodeAt, nbrs, route, HOME, BANK, SEATS, CC, CR, isTouch,
   WORLD_HALF, roads: { net: ROADNET, nodes: NODES, edges: EDGES, addNode, link: linkNodes, addPath, nearestNode, nearestRoad, edgeOf, route },
@@ -3137,16 +3185,22 @@ const HX = window.HX = {
   // traffic lights: the city module sets this to (nodeI, nodeJ, axis 'x' or 'z') => true when that way may go
   signal: null
 };
-const MODS = ['HeistArt', 'HeistWorld', 'HeistCity', 'HeistInteriors', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistEvents', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistCinema', 'HeistMap', 'HeistRace', 'HeistAir', 'HeistNature', 'HeistWrap'];
+// the endless world (js/endless.js) unless ?classic: the hand-made world's modules sit out
+const MODS = ENDLESS ? ['HeistArt', 'HeistCity', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistEvents', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistEndless', 'HeistRun']
+  : ['HeistArt', 'HeistWorld', 'HeistCity', 'HeistInteriors', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistEvents', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistCinema', 'HeistMap', 'HeistRace', 'HeistAir', 'HeistNature', 'HeistWrap'];
 const mod = (name) => (window[name] && typeof window[name] === 'object') ? window[name] : null;
 // call a module's hook if it has one (a broken module must never stop the game)
 function hook(name, fn, ...args){ const m = mod(name); if (!m || typeof m[fn] !== 'function') return undefined; try { return m[fn](...args); } catch (e) { console.error(name + '.' + fn, e); return undefined; } }
 HX.netSend = netSend;
 for (const n of MODS) hook(n, 'init', HX);
 
-buildCity();
-addCeilings();
-drawCityMap();
+if (!ENDLESS) { buildCity(); addCeilings(); drawCityMap(); }
+else {
+  // the escape game's menu words
+  const mh = document.querySelector('#menuScr h1'), ml = document.querySelector('#menuScr .lede');
+  if (mh) mh.textContent = 'Bogo GTA'; if (ml) ml.textContent = 'Escape the cops for as long as you can. It gets crazier.';
+  $('pickGo').textContent = 'Start the escape'; $('netGo').textContent = 'Start the escape';
+}
 for (const n of MODS) hook(n, 'ready', HX);
 resize();
 $('loading').remove();

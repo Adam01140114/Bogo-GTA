@@ -290,7 +290,7 @@ function onRide(d){
   // swapped rides where nobody could see: GTA rules, they're looking for the old car now
   if (G.stars > 0 && G.missionT - S.seenT > 1 && !unitNear(d.car.pos, 40)) {
     S.disguise = true; S.disguiseCar = d.car; S.idT = 0; log('disguise', { car: d.car.id });
-    for (const p of G.players) if (!p.remote && !p.bot) HX.toastFor(p, 'Fresh wheels', "They're still looking for your old car");
+    for (const p of G.players) if (!p.remote && !p.bot) if (!running()) HX.toastFor(p, 'Fresh wheels', "They're still looking for your old car");
   }
 }
 function onAlarm(){
@@ -370,6 +370,16 @@ function wantedTick(dt){
   if (out) S.escT += dt; else S.escT = Math.max(0, S.escT - dt * 0.5);
   if (S.escT >= S.escNeed) clearWanted('escaped');
 }
+// the escape run (js/run.js): no losing them; the stars follow the run's level (1-5; past 5, more and more cars)
+const running = () => !!(HX.RUN && HX.RUN.active && HX.G.step === 'run');
+function escapeWanted(){
+  if (!running()) return;
+  const G = HX.G, st = Math.min(5, Math.max(1, HX.RUN.level));
+  if (G.stars !== st) G.stars = st;
+  S.heat = Math.max(S.heat, HEAT[st]);
+  const p = G.players.find((q) => !q.down) || G.players[0]; if (!p) return;
+  markSeen(p.car ? p.car.pos : p.pos);
+}
 // the core (or a checkpoint) set the stars itself: catch up
 function syncStars(){
   const G = HX.G;
@@ -437,8 +447,10 @@ function spawnTick(dt){
   S.spawnT = st >= 3 ? rand(1.4, 2.6) : st > 0 ? rand(2.2, 4) : rand(4, 8);
   if (G.step === 'intro' || (HX.cine && HX.cine.freezeWorld)) return;
   const units = polCars().filter(c => !c.wreck && c.ai.mode !== 'leave' && c.ai.mode !== 'block' && !(c.ai.mode === 'parked' && c.crew <= 0 && c.ai.abandoned));
-  const want = st > 0 ? Math.max(1, WANT[st] - (lowQ() ? 1 : 0)) : (lowQ() ? 1 : AMB);
-  if (units.length >= want || HX.cars.length >= (lowQ() ? 24 : 34)) return;
+  const extra = running() ? Math.max(0, HX.RUN.level - 5) * 2 : 0;
+  const want = st > 0 ? Math.max(1, WANT[st] - (lowQ() ? 1 : 0)) + extra : (lowQ() ? 1 : AMB);
+  let moving = 0; for (const c of HX.cars) if (!c.vspot) moving++;        // (parked cars don't count: the endless world has lots)
+  if (units.length >= want || moving >= (lowQ() ? 24 : 34) + extra) return;
   spawnUnit(st > 0 ? (tail() ? 'chase' : 'search') : 'patrol');
 }
 function setLeave(c){
@@ -940,7 +952,7 @@ function spawnHeli(){
   h.vis = makeHeli(x, 70, z);
   S.heli = h; S.stats.heli++;
   log('heli', { x: Math.round(x), z: Math.round(z) });
-  for (const p of G.players) if (!p.remote && !p.bot) HX.toastFor(p, 'Police helicopter inbound', 'Lose it under bridges, in tunnels, or indoors');
+  for (const p of G.players) if (!p.remote && !p.bot) HX.toastFor(p, 'Police helicopter inbound', running() ? 'Keep moving!' : 'Lose it under bridges, in tunnels, or indoors');
 }
 function heliLeave(){
   const h = S.heli; if (!h) return;
@@ -1183,6 +1195,7 @@ function tick(dt){
   const G = HX.G;
   detectReset();
   if (G.phase !== 'play') { for (const c of HX.cars) if (polCar(c)) drive(c, BRAKE, dt); return; }
+  escapeWanted();
   syncStars();
   updateCrew(dt);
   S.shotCd -= dt; S.pitGap -= dt;
@@ -1231,7 +1244,7 @@ function bustTick(dt){
 function minimap(HX_, x, toPx, p, R){
   const G = HX.G, sc = 75 / R, t = HX.time;
   // the search area
-  if (S.circle && G.stars > 0) {
+  if (S.circle && G.stars > 0 && !running()) {        // (no search area in the escape run: they always know)
     const [cx, cy] = toPx(S.circle.x, S.circle.z), r = S.circle.r * sc;
     const ph = Math.floor(t * (S.seen ? 5 : 2)) % 2, a = S.seen ? 0.34 : 0.18;
     x.fillStyle = ph ? 'rgba(255,50,50,' + a + ')' : 'rgba(50,100,255,' + a + ')';
@@ -1292,6 +1305,7 @@ function hud(HX_, p){
   const bust = clamp((p._bust || 0) / BUST_T, 0, 1);
   if (bust > 0) return { seen: true, text: 'Hands up! Get away!', bust };
   const seen = !!S.seen;
+  if (running()) return { seen: true, text: '' };   // (the escape run: they always know; the HUD has the score)
   if (seen) return { seen: true, text: S.seenBy === 'heli' ? 'The chopper has eyes on you!' : S.seenBy === 'radio' ? 'Dispatch is tracking you!' : 'They can see you!' };
   const C = S.circle; if (!C) return { seen: false, text: 'Stay out of sight' };
   const fp = p.car ? p.car.pos : p.pos, d = hyp(fp.x - C.x, fp.z - C.z);

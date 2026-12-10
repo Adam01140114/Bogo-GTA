@@ -174,7 +174,7 @@ function integrate(c, P, S, thr, hand, dt){
   c.h = wrap(c.h + P.w * dt);
   c.pos.x += P.vx * dt; c.pos.z += P.vz * dt;
   // the world's edge: a wall, unless the world wraps round (js/wrap.js moves cars across; this is only its safety net)
-  const W = (HX.WORLD_HALF || 1100) + (HX.wrap && HX.wrap.on ? 600 : 0);
+  const W = HX.endless ? Infinity : (HX.WORLD_HALF || 1100) + (HX.wrap && HX.wrap.on ? 600 : 0);     // (the endless world has no edge)
   if (Math.abs(c.pos.x) > W - 2) { c.pos.x = clamp(c.pos.x, -W + 2, W - 2); P.vx *= -0.3; }
   if (Math.abs(c.pos.z) > W - 2) { c.pos.z = clamp(c.pos.z, -W + 2, W - 2); P.vz *= -0.3; }
   P.ax = damp(P.ax, axl, 8, dt);
@@ -1175,6 +1175,18 @@ function newProp(kind, K, x, z, yaw, segHalf){
 }
 function kmOf(kind){ return KM[kind] || (KM[kind] = { mesh: null, list: [], cap: 0, dirty: false, geo: null, cy: 0, pts: null }); }
 const PSET = { all: () => PROPS };
+// take a prop away for good (js/endless.js: its chunk is thrown away): out of the grid, out of its kind's instances
+function removeProp(h){
+  for (const p of (h && h.segs) || [h]) {
+    if (!p || p.gone) continue;
+    p.gone = true; p.state = 3;
+    const r = p.rad, i0 = Math.floor((p.x - r) / PCELL), i1 = Math.floor((p.x + r) / PCELL), j0 = Math.floor((p.z - r) / PCELL), j1 = Math.floor((p.z + r) / PCELL);
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const k = pkey(i, j), l = PGRID.get(k); if (!l) continue; const q = l.indexOf(p); if (q >= 0) l.splice(q, 1); if (!l.length) PGRID.delete(k); }
+    const km = KM[p.kind];
+    if (km && p.ii >= 0) { const last = km.list[km.list.length - 1]; if (last !== p) { km.list[p.ii] = last; last.ii = p.ii; } km.list.pop(); p.ii = -1; km.dirty = true; }
+    if (p.body) { const b = p.body; p.body = null; b.prop = null; const i = BODIES.indexOf(b); if (i >= 0) BODIES.splice(i, 1); }
+  }
+}
 // ---- the props' look: one merged, vertex-coloured geometry per kind, one InstancedMesh per kind
 function propAtlas(){
   if (PATLAS) return PATLAS;
@@ -1504,7 +1516,7 @@ function repairProps(){
   for (let k = 0; k < 30; k++) {
     repairI = (repairI + 1) % PROPS.length;
     const p = PROPS[repairI];
-    if (p.state === 0 || HX.time - p.brokeT < 60) continue;
+    if (p.gone || p.state === 0 || HX.time - p.brokeT < 60) continue;
     if (p.state === 1 && HX.time - p.brokeT < 90) continue;
     const bx = p.body ? p.body.p.x : p.x, bz = p.body ? p.body.p.z : p.z;
     if (nearestPlayerD(p.x, p.z) < 140 || nearestPlayerD(bx, bz) < 140 || seen(p.x, p.z)) continue;
@@ -1703,7 +1715,7 @@ function init(hx){
   HX.bodyVsCars = bodyVsCars; HX.driveCar = drive; HX.carsVsCars = collide;
   HX.aiSteer = (c, tx, tz, maxSpd) => steer(c, tx, tz, maxSpd, 1 / 60);
   HX.aiFollow = follow;
-  HX.props = { add: addProp, kinds: Object.keys(PK), list: PSET.all, near: (x, z, r) => propsNear(x, z, r).slice(), break: (h, dirx, dirz, spd) => { const ps = h.segs || [h]; for (const p of ps) if (p.state < 2) breakProp(p, (dirx || 0) * (spd || 8), (dirz || 1) * (spd || 8), spd || 8, null, p.x, p.z); } };
+  HX.props = { add: addProp, remove: removeProp, kinds: Object.keys(PK), list: PSET.all, near: (x, z, r) => propsNear(x, z, r).slice(), break: (h, dirx, dirz, spd) => { const ps = h.segs || [h]; for (const p of ps) if (p.state < 2) breakProp(p, (dirx || 0) * (spd || 8), (dirz || 1) * (spd || 8), spd || 8, null, p.x, p.z); } };
   HX.on('carjack', bail);
   HX.on('carshot', onCarShot); HX.on('driverhit', onDriverHit);
   HX.on('menu', () => { for (const b of BODIES.slice()) if (b.kind !== 'prop') dropBody(b); GEYSERS.length = 0; });

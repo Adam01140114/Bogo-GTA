@@ -165,6 +165,7 @@ const seatsOf = () => { const s = HX.spots; if (!s) return null; const a = s.ben
 const seatTaken = new Map();
 // keep a point off the roads and out of the crew's house lot and the bank
 function keepWalkable(p){
+  if (HX.endless) return;                // (the endless world: its pavement loops keep them right)
   const BL = HX.BLOCKS;
   let bx = BL[0], bz = BL[0];
   for (const b of BL) { if (Math.abs(p.x - b) < Math.abs(p.x - bx)) bx = b; if (Math.abs(p.z - b) < Math.abs(p.z - bz)) bz = b; }
@@ -176,7 +177,7 @@ function outOf(p, x0, x1, z0, z1, m){
   const l = p.x - x0, r = x1 - p.x, t = p.z - z0, b = z1 - p.z, mn = Math.min(l, r, t, b);
   if (mn === l) p.x = x0 - m; else if (mn === r) p.x = x1 + m; else if (mn === t) p.z = z0 - m; else p.z = z1 + m;
 }
-const forbidden = (x, z) => (x > -110.5 && x < -69.5 && z > 69.5 && z < 110.5 && Math.abs(x + 90) < 20.5 && Math.abs(z - 90) < 20.5) || (x > 77 && x < 103 && z > -43 && z < -21);
+const forbidden = (x, z) => !HX.endless && (x > -110.5 && x < -69.5 && z > 69.5 && z < 110.5 && Math.abs(x + 90) < 20.5 && Math.abs(z - 90) < 20.5) || (x > 77 && x < 103 && z > -43 && z < -21);
 
 function listener(){
   const c = HX.cine && HX.cine.camera; if (c) return c.position;
