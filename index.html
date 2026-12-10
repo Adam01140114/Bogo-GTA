@@ -243,6 +243,7 @@ body.driving.passenger #tReload,body.driving.passenger #tSwap{display:block}
 <script src="js/race.js"></script>
 <script src="js/aircraft.js"></script>
 <script src="js/nature.js"></script>
+<script src="js/wrap.js"></script>
 <script>
 (() => {
 const $ = (id) => document.getElementById(id);
@@ -923,7 +924,9 @@ function pushOut(p, r, y){
     }
     hit = true;
   }
-  if (Math.abs(p.x) > WORLD_HALF || Math.abs(p.z) > WORLD_HALF) { p.x = clamp(p.x, -WORLD_HALF, WORLD_HALF); p.z = clamp(p.z, -WORLD_HALF, WORLD_HALF); hit = true; }
+  // the world's edge: a wall, unless the world wraps round (js/wrap.js moves you across; this is only its safety net)
+  const lim = HX.wrap && HX.wrap.on ? WORLD_HALF + 600 : WORLD_HALF;
+  if (Math.abs(p.x) > lim || Math.abs(p.z) > lim) { p.x = clamp(p.x, -lim, lim); p.z = clamp(p.z, -lim, lim); hit = true; }
   return hit;
 }
 // a ray against one box: the distance in, or Infinity (a ray starting inside doesn't count)
@@ -2157,6 +2160,7 @@ function sampleSnap(e, T){
     const a = b[i - 1], c = b[i];
     if (T < a.t) continue;
     if (T >= c.t) return c;
+    if (Math.abs(c.x - a.x) > 1000 || Math.abs(c.z - a.z) > 1000) return c;   // it wrapped round the world: no streak across it
     const k = (T - a.t) / (c.t - a.t);
     SNAP.x = a.x + (c.x - a.x) * k; SNAP.y = a.y + (c.y - a.y) * k; SNAP.z = a.z + (c.z - a.z) * k;
     SNAP.a = angLerp(a.a, c.a, k); SNAP.sp = a.sp + (c.sp - a.sp) * k; SNAP.st = a.st + (c.st - a.st) * k;
@@ -3119,7 +3123,7 @@ const HX = window.HX = {
   // traffic lights: the city module sets this to (nodeI, nodeJ, axis 'x' or 'z') => true when that way may go
   signal: null
 };
-const MODS = ['HeistArt', 'HeistWorld', 'HeistCity', 'HeistInteriors', 'HeistCars', 'HeistVehicles', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistCinema', 'HeistMap', 'HeistRace', 'HeistAir', 'HeistNature'];
+const MODS = ['HeistArt', 'HeistWorld', 'HeistCity', 'HeistInteriors', 'HeistCars', 'HeistVehicles', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistCinema', 'HeistMap', 'HeistRace', 'HeistAir', 'HeistNature', 'HeistWrap'];
 const mod = (name) => (window[name] && typeof window[name] === 'object') ? window[name] : null;
 // call a module's hook if it has one (a broken module must never stop the game)
 function hook(name, fn, ...args){ const m = mod(name); if (!m || typeof m[fn] !== 'function') return undefined; try { return m[fn](...args); } catch (e) { console.error(name + '.' + fn, e); return undefined; } }

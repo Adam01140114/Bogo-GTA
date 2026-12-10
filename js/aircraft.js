@@ -151,13 +151,13 @@ function fly(c, thrIn, steerIn, handIn, dt){
     c.speed = F.v;
   }
   c.steer = steer;
-  // the world's edge (the wrap-around world comes later): turn round
-  const W = 1092;
-  if (Math.abs(c.pos.x) > W || Math.abs(c.pos.z) > W) { c.pos.x = clamp(c.pos.x, -W, W); c.pos.z = clamp(c.pos.z, -W, W); c.h = wrap(c.h + Math.PI * dt * 1.5); }
+  // the world's edge: it wraps round (js/wrap.js); without that module, turn round
+  if (!(HX.wrap && HX.wrap.on)) { const W = 1092; if (Math.abs(c.pos.x) > W || Math.abs(c.pos.z) > W) { c.pos.x = clamp(c.pos.x, -W, W); c.pos.z = clamp(c.pos.z, -W, W); c.h = wrap(c.h + Math.PI * dt * 1.5); } }
   // the ground: land softly or crash
   if (c.pos.y <= 0) {
     const sink = -(heli ? F.vy : F.v * Math.sin(F.pitch));
-    if (prevY > 0.3 && sink > 9) return crash(c, 'ground');
+    // (it was in the air a step ago: at 9 m/s that step is only 0.15 m)
+    if (prevY > 0.01 && sink > 9) return crash(c, 'ground');
     c.pos.y = 0; F.vy = 0;
     if (!heli) { if (!F.ground && Math.abs(F.roll) > 0.6) return crash(c, 'wingtip'); F.ground = true; F.pitch = Math.max(0, F.pitch); }
   }

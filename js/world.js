@@ -39,32 +39,34 @@ const W = { built: false, chunks: new Map(), roads: [], anim: [], stats: {}, t: 
 // ================================================================ the layout
 const CITY = 150;                                    // the town's square (js/city.js draws inside it)
 const RIVER = { x0: 370, x1: 530, y: -8 };           // the Hazel River: water 8 m below the quays
-const SEA = { x: 927, y: -1.0 };                     // Acorn Bay, east of the beach
+const SEA = { x: 927, x1: 1060, y: -1.0 };           // Acorn Bay, east of the beach; the far shore from x1 (the world wraps there)
 const LAKE = { x: -818, z: 420, rx: 92, rz: 62, y: -0.8 };
 const BRIDGES = [
   { name: 'Golden Acorn Bridge', z: 0, rail: 11.6, x0: 350, x1: 550 },
-  { name: 'Millrace Bridge', z: 620, rail: 6.6, x0: 356, x1: 544 }
+  { name: 'Millrace Bridge', z: 620, rail: 6.6, x0: 356, x1: 544 },
+  { name: 'Bay Causeway', z: 0, rail: 11.6, x0: 925, x1: 1062 }        // Golden Acorn Way on across the bay to the far shore
 ];
 const PIER = { x0: 918, x1: 1042, z0: 195, z1: 205 };
-// boxes you can't drive into (hills, woods, the edge): rect + collider; cut: a tunnel's corridor through it (z range)
+// boxes you can't drive into (hills, woods, the edge): rect + collider; cut: a tunnel's corridor through it (z range);
+// cutX: a pass through it (x range). The passes and Westgate's cut carry the roads over the world's seams (js/wrap.js).
 const BLOCKS = [
   { id: 'ridge', x0: -675, x1: -600, z0: -435, z1: 255, cut: [-11, 11] },
   { id: 'pinesW', x0: -990, x1: -680, z0: -790, z1: -150 },
   { id: 'pinesN', x0: -680, x1: -465, z0: -790, z1: -450 },
-  { id: 'hillsN', x0: -1005, x1: 360, z0: -1005, z1: -795 },
+  { id: 'hillsN', x0: -1005, x1: 360, z0: -1005, z1: -795, cutX: [138, 162] },
   { id: 'hillsNE', x0: 540, x1: 1005, z0: -1005, z1: -720 },
   // the southern hills, with Acorn Airport between them (js/aircraft.js)
   { id: 'hillsS', x0: -1005, x1: -680, z0: 645, z1: 1005 },
   { id: 'hillsS2', x0: 170, x1: 255, z0: 645, z1: 1005 },
-  { id: 'hillsS3', x0: -680, x1: 170, z0: 985, z1: 1005 },
+  { id: 'hillsS3', x0: -680, x1: 170, z0: 985, z1: 1005, cutX: [138, 162] },
   { id: 'hillsSE1', x0: 255, x1: 370, z0: 705, z1: 1005 },
   { id: 'hillsSE2', x0: 530, x1: 905, z0: 705, z1: 1005 },
   { id: 'pastureS', x0: -540, x1: -435, z0: 105, z1: 255, fence: true },
   { id: 'pastureN', x0: -555, x1: -465, z0: -300, z1: -165, fence: true },
   { id: 'headland', x0: 975, x1: 1035, z0: -715, z1: -605 },
-  { id: 'edgeW', x0: -1100, x1: -1005, z0: -1100, z1: 1100 },
-  { id: 'edgeN', x0: -1100, x1: 1100, z0: -1100, z1: -1005 },
-  { id: 'edgeS', x0: -1100, x1: 1100, z0: 1005, z1: 1100 }
+  { id: 'edgeW', x0: -1100, x1: -1005, z0: -1100, z1: 1100, cut: [-12, 12] },
+  { id: 'edgeN', x0: -1100, x1: 1100, z0: -1100, z1: -1005, cutX: [138, 162] },
+  { id: 'edgeS', x0: -1100, x1: 1100, z0: 1005, z1: 1100, cutX: [138, 162] }
 ];
 // what the ground is, by area (first match wins; anything else is meadow)
 const AREAS = [
@@ -79,8 +81,9 @@ const AREAS = [
   { id: 'docks', x0: 530, x1: 862, z0: -600, z1: -40, kind: 'docks' },
   { id: 'speedway', x0: 568, x1: 862, z0: 40, z1: 560, kind: 'track' },      // Acorn Speedway (js/race.js)
   { id: 'airport', x0: -680, x1: 170, z0: 645, z1: 985, kind: 'airport' },   // Acorn Airport (js/aircraft.js)
-  { id: 'beachLot', x0: 820, x1: 862, z0: 60, z1: 160, kind: 'lot' },
-  { id: 'sand', x0: 878, x1: 1100, z0: -560, z1: 705, kind: 'sand' },
+  { id: 'beachLot', x0: 878, x1: 918, z0: 60, z1: 160, kind: 'lot' },          // on the sand by Shore Road (the speedway has the old one's ground)
+  { id: 'farshore', x0: 1060, x1: 1100, z0: -720, z1: 1100, kind: 'meadow' },      // the bay's far shore (the world wraps past it)
+  { id: 'sand', x0: 878, x1: 1060, z0: -560, z1: 705, kind: 'sand' },
   { id: 'quayW', x0: 351, x1: 370, z0: -800, z1: 700, kind: 'quay' },
   { id: 'park', x0: 219, x1: 351, z0: -800, z1: 640, kind: 'park' },
   { id: 'suburb', x0: -465, x1: 219, z0: -790, z1: -226, kind: 'suburb' }
@@ -192,6 +195,11 @@ function layout(){
   road('Acorn Speedway', TRACK.ctrl.concat([TRACK.ctrl[0]]), { half: TRACK.half, lane: 4.5, speed: 40, kind: 'track', rank: 0, marks: 'track', lamps: null, closed: true, loopSpline: true });
   road('Speedway Way', [[556, 200], [580, 200]], Object.assign({}, ST, { walks: false, lamps: null, rank: 2 }));
   road('Airport Road', [[-120, 505], [-128, 580], [-140, 640], [-150, 700]], Object.assign({}, ST, { walks: false, lamps: 'hw', rank: 1 }));
+  // the world wraps (js/wrap.js): these four roads meet their partners across the seams, straight on
+  road('Bay Causeway', [[868, 0], [1000, 0], [1100, 0]], HW);                       // east over the bay … ↔ Westgate Pass
+  road('Westgate Pass', [[-945, 0], [-1020, 0], [-1100, 0]], HW);                  // … west from Lake Whiskers through the mountains
+  road('North Road', [[150, -771], [150, -900], [150, -1100]], CO);                // north from Oakridge through the hills … ↔ South Road
+  road('South Road', [[160, 520], [156, 600], [150, 680], [150, 900], [150, 1100]], CO);   // … south from Mill Lane past the airport
 }
 
 // ---------------------------------------------------------------- road geometry: dense polylines, junctions, network
@@ -239,6 +247,7 @@ function segIndex(){
 }
 // how far (x, z) is from the edge of the nearest road (negative: on it); also the city's streets
 function roadGap(x, z, max){
+  x = wrapC(x); z = wrapC(z);
   let best = max === undefined ? 60 : max;
   if (Math.abs(x) < 215 && Math.abs(z) < 215) for (const r of [-120, -60, 0, 60, 120]) {
     if (Math.abs(z) < 141) best = Math.min(best, Math.abs(x - r) - 7);
@@ -334,10 +343,12 @@ function buildRoads(){
 }
 
 // ---------------------------------------------------------------- what's where (contracts)
-function onBridge(x, z){ for (const b of BRIDGES) if (x > b.x0 && x < b.x1 && Math.abs(z - b.z) < b.rail) return true; return false; }
+function onBridge(x, z){ x = wrapC(x); z = wrapC(z); for (const b of BRIDGES) if (x > b.x0 && x < b.x1 && Math.abs(z - b.z) < b.rail) return true; return false; }
 function waterAt(x, z){
+  x = wrapC(x); z = wrapC(z);
   if (x > RIVER.x0 && x < RIVER.x1) return !onBridge(x, z);
-  if (x > SEA.x && z > -720) {
+  if (x > SEA.x && x < SEA.x1 && z > -720) {
+    if (onBridge(x, z)) return false;
     if (x < PIER.x1 && z > PIER.z0 && z < PIER.z1) return false;
     if (x > 975 && x < 1035 && z > -715 && z < -605) return false;      // the lighthouse's rock
     return true;
@@ -346,14 +357,21 @@ function waterAt(x, z){
   return dx * dx + dz * dz < 0.66;
 }
 function waterLevel(x, z){
+  x = wrapC(x); z = wrapC(z);
   if (x > RIVER.x0 - 1 && x < RIVER.x1 + 1) return RIVER.y;
   if (x > SEA.x - 2) return SEA.y;
   return LAKE.y;
 }
-function coverAt(x, z){ for (const c of COVER) if (x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1) return true; return false; }
-function areaAt(x, z){ for (const a of AREAS) if (x >= a.x0 && x < a.x1 && z >= a.z0 && z < a.z1) return a; return null; }
-function blockedAt(x, z){ for (const b of BLOCKS) if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && !(b.cut && z > b.cut[0] && z < b.cut[1])) return b; return null; }
+function coverAt(x, z){ x = wrapC(x); z = wrapC(z); for (const c of COVER) if (x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1) return true; return false; }
+function areaAt(x, z){ x = wrapC(x); z = wrapC(z); for (const a of AREAS) if (x >= a.x0 && x < a.x1 && z >= a.z0 && z < a.z1) return a; return null; }
+function blockedAt(x, z){ x = wrapC(x); z = wrapC(z); for (const b of BLOCKS) if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && !(b.cut && z > b.cut[0] && z < b.cut[1]) && !(b.cutX && x > b.cutX[0] && x < b.cutX[1])) return b; return null; }
+// the world wraps at ±1100 (js/wrap.js): a question about a point just over an edge is about the point it stands for
+function wrapC(v){ return v > 1100 ? v - 2200 : v < -1100 ? v + 2200 : v; }
 function regionAt(x, z){
+  x = wrapC(x); z = wrapC(z);
+  if (x > SEA.x1) return 'the Far Shore';
+  if (x < -1000 && Math.abs(z) < 60) return 'Westgate Pass';
+  if (Math.abs(x - 150) < 60 && (z < -990 || z > 990)) return z < 0 ? 'North Road' : 'South Road';
   if (Math.abs(x) < CITY && Math.abs(z) < CITY) return 'Acornville';
   if (Math.max(Math.abs(x), Math.abs(z)) < 225) return 'Acorn Ring';
   if (x > RIVER.x0 && x < RIVER.x1) return 'Hazel River';
@@ -373,6 +391,7 @@ function colliders(){
   const B = (x0, x1, z0, z1, h) => HX.addBox(x0, x1, z0, z1, h === undefined ? 2.4 : h);
   for (const b of BLOCKS) {
     if (b.cut) { B(b.x0, b.x1, b.z0, b.cut[0]); B(b.x0, b.x1, b.cut[1], b.z1); }
+    else if (b.cutX) { B(b.x0, b.cutX[0], b.z0, b.z1); B(b.cutX[1], b.x1, b.z0, b.z1); }
     else B(b.x0, b.x1, b.z0, b.z1);
   }
   // the quays: a railing on the town side (open at the bridges and the boat ramp), bollards and a kerb on the docks side
@@ -405,7 +424,7 @@ function parking(){
   lot(-262, -230, 0, 0, [[-50, HP]], 0, 'Rusty Acorn Diner');
   for (const z of [-56, -48]) for (let x = -264; x <= -232; x += 3) out.push({ x, z, h: 0, kind: 'lot', area: 'Rusty Acorn Diner' });
   for (const z of [-411, -402]) for (let x = -146; x <= -104; x += 2.8) out.push({ x: Math.round(x * 100) / 100, z, h: z < -405 ? 0 : PI, kind: 'lot', area: 'Oakridge Elementary' });
-  for (const x of [826, 836, 846, 856]) for (let z = 66; z <= 154; z += 2.8) out.push({ x, z: Math.round(z * 100) / 100, h: x === 826 || x === 846 ? -HP : HP, kind: 'lot', area: 'Acorn Beach' });
+  for (const x of [883, 893, 903, 913]) for (let z = 66; z <= 154; z += 2.8) out.push({ x, z: Math.round(z * 100) / 100, h: x === 883 || x === 903 ? -HP : HP, kind: 'lot', area: 'Acorn Beach' });
   // the speedway's pit boxes, facing the straight (race cars)
   for (let x = PIT.x0 + 6; x <= PIT.x1 - 6; x += 12) out.push({ x, z: PIT.z, h: 0, kind: 'pit', area: 'Acorn Speedway' });
   // along the docks and the warehouses
@@ -432,7 +451,9 @@ function paintMap(HX, c){
   const F = (col, x0, x1, z0, z1) => { c.fillStyle = col; c.fillRect(x0, z0, x1 - x0, z1 - z0); };
   // mountains and hills
   F('#6f7a5a', -1100, 1100, -1100, -1005); F('#6f7a5a', -1100, -1005, -1100, 1100); F('#6f7a5a', -1100, 1100, 1005, 1100);
+  F('#7aa852', SEA.x1, 1100, -720, 1100);
   for (const b of BLOCKS) if (/hills/.test(b.id)) F('#5d7a45', b.x0, b.x1, b.z0, b.z1);
+  for (const b of BLOCKS) { if (b.cutX && /hills|edge/.test(b.id)) F('#7a9a5a', b.cutX[0] - 20, b.cutX[1] + 20, b.z0, b.z1); if (b.id === 'edgeW') F('#7a9a5a', b.x0, b.x1, b.cut[0] - 20, b.cut[1] + 20); }
   for (const b of BLOCKS) if (/pines/.test(b.id)) F('#3f6a38', b.x0, b.x1, b.z0, b.z1);
   F('#7a8a5a', -675, -600, -435, 255);
   for (const a of AREAS) {
@@ -444,7 +465,7 @@ function paintMap(HX, c){
   for (const f of W.fields || []) { c.fillStyle = f.css; c.fillRect(f.x0, f.z0, f.x1 - f.x0, f.z1 - f.z0); }
   void fs;
   // water
-  c.fillStyle = '#3f7fa8'; c.fillRect(RIVER.x0, -1100, RIVER.x1 - RIVER.x0, 2200); c.fillRect(SEA.x, -720, 1100 - SEA.x, 1820);
+  c.fillStyle = '#3f7fa8'; c.fillRect(RIVER.x0, -1100, RIVER.x1 - RIVER.x0, 2200); c.fillRect(SEA.x, -720, SEA.x1 - SEA.x, 1820);
   c.beginPath(); c.ellipse(LAKE.x, LAKE.z, LAKE.rx * 0.81, LAKE.rz * 0.81, 0, 0, TAU); c.fill();
   c.fillStyle = '#c9b48a'; c.fillRect(975, -715, 60, 110);
   // the bridges and the pier (the road on them is the core's)

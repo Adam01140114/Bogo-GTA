@@ -51,9 +51,10 @@ function groundRect(x0, x1, z0, z1){
   const RV = A.RIVER, SEA = A.SEA;
   // the river and the sea cut whole strips
   if (x1 > RV.x0 && x0 < RV.x1) { if (x0 < RV.x0) groundRect(x0, RV.x0, z0, z1); if (x1 > RV.x1) groundRect(RV.x1, x1, z0, z1); return; }
-  if (x1 > SEA.x && z1 > -720) {
+  if (x1 > SEA.x && x0 < SEA.x1 && z1 > -720) {
     if (x0 < SEA.x) groundRect(x0, SEA.x, z0, z1);
-    if (z0 < -720) groundRect(Math.max(x0, SEA.x), x1, z0, -720);
+    if (x1 > SEA.x1) groundRect(SEA.x1, x1, z0, z1);
+    if (z0 < -720) groundRect(Math.max(x0, SEA.x), Math.min(x1, SEA.x1), z0, -720);
     return;
   }
   const LK = A.LAKE, lx = (x0 + x1) / 2 - LK.x, lz = (z0 + z1) / 2 - LK.z;
@@ -92,7 +93,7 @@ function water(){
   const RV = A.RIVER, SEA = A.SEA, LK = A.LAKE;
   // the river, in pieces (each is culled by distance)
   for (let z = -1100; z < 1100; z += 200) waterPlane(RV.x0 - 1, RV.x1 + 1, z, z + 200, RV.y, mat);
-  for (let z = -720; z < 1100; z += 300) waterPlane(SEA.x - 1, 1100, z, z + 300, SEA.y, mat);
+  for (let z = -720; z < 1100; z += 300) waterPlane(SEA.x - 1, SEA.x1 + 1, z, z + 300, SEA.y, mat);
   // the lake: an ellipse a little bigger than its water line (the ground's 6 m steps cover the edge)
   const g = new THREE.CircleGeometry(1, 40); g.rotateX(-HP);
   const lm = new THREE.Mesh(g, mat); lm.scale.set(LK.rx * 0.9, 1, LK.rz * 0.9); lm.position.set(LK.x, LK.y, LK.z); lm.name = 'world-water';
@@ -121,6 +122,15 @@ function water(){
   K.quad4([RV.x0 - 1, 0.02, -268], [RV.x0 + 16, RV.y + 0.4, -268], [RV.x0 + 16, RV.y + 0.4, -252], [RV.x0 - 1, 0.02, -252], 0xb4ad9e, { uv: K.TX.concrete }, [0, 1, 0]);
   // the bay: a sea wall north of the beach and the lighthouse rock
   K.tiles(1, -720, 1100, SEA.y - 1, 0.2, SEA.x, K.TX.stone, 0xc2b8a2, 3);
+  // the far shore: a rocky bank facing back across the bay, rocks at its foot
+  K.tiles(3, -720, 1100, SEA.y - 1, 0.2, SEA.x1, K.TX.stone, 0xa89c88, 3);
+  for (let z = -700; z < 1090; z += 9) { const s = rr(0.8, 2.2); K.deco(() => K.shp(K.T.blob, SEA.x1 - rr(0.2, 1.6), SEA.y + 0.2, z + rr(-3, 3), s, s * 0.6, s * rr(0.8, 1.3), rpick([0x8a8478, 0x9a9488, 0x7a766c]), { ns: 1 }, rr(0, TAU))); }
+  // a wooded coast on the far shore: pines and a few round trees in front of the mountains beyond the seam
+  for (let z = -712; z < 1096; z += 6.5) {
+    const x = rr(SEA.x1 + 4, 1098), zz = z + rr(-2.5, 2.5), sc = rr(1.1, 1.9), k = R() < 0.75 ? 'pine' : 'round';
+    if (A.roadGap(x, zz, 8) < 4) continue;
+    K.deco(() => K.tree(x, zz, sc, k, true));            // (solid: you can drive over there)
+  }
   K.bb(975, 1035, -0.5, 1.4, -715, -605, 0x9a9182, { uv: K.TX.stone });
   // lake: a sandy shore ring
   for (let i = 0; i < 48; i++) {
@@ -225,7 +235,7 @@ function lamps(){
       for (const sd of sides) {
         const off = sd * (rd.half + (rd.walks ? 1.9 : 1.3));
         const x = p.x - p.dz * off, z = p.z + p.dx * off;
-        if (A.onBridge(x, z) && rd.name !== 'Golden Acorn Way') continue;
+        if (A.onBridge(x, z) && rd.name !== 'Golden Acorn Way' && rd.name !== 'Bay Causeway') continue;
         if (A.waterAt(x, z) || A.roadGap(x, z, 3) < 0.6) continue;
         if (Math.abs(x) < 150 && Math.abs(z) < 150) continue;
         // the arm reaches over the road: face the centre line
@@ -316,6 +326,19 @@ function millraceBridge(){
   for (let i = 2; i < 23; i += 3) { const t = i / 24, x = a0 + span * t, y = 0.5 + H * Math.sin(PI * t); K.bb(x - 0.3, x + 0.3, y - 0.3, y + 0.3, z - rail - 1.2, z + rail + 1.2, RED); }
   for (const x of [a0 + 2, a1 - 2]) K.bb(x - 4, x + 4, A.RIVER.y - 1, 0.5, z - rail - 3, z + rail + 3, 0xa89c88, { uv: K.TX.stone });
 }
+// the Bay Causeway: Golden Acorn Way on across the bay on a low concrete deck and piers, white railings
+function causeway(){
+  const B = A.BRIDGES.find((b) => b.name === 'Bay Causeway'); if (!B) return;
+  const z = B.z, rail = B.rail;
+  K.bb(B.x0, B.x1, -1.4, -0.02, z - rail - 0.6, z + rail + 0.6, 0xa49c90, { uv: K.TX.concrete });
+  K.bb(B.x0, B.x1, -0.05, 0.12, z - rail - 0.7, z - rail - 0.4, 0xd8d4cc); K.bb(B.x0, B.x1, -0.05, 0.12, z + rail + 0.4, z + rail + 0.7, 0xd8d4cc);
+  for (const sd of [-1, 1]) {
+    const rz = z + sd * (rail + 0.3);
+    K.bb(B.x0, B.x1, 0.95, 1.07, rz - 0.07, rz + 0.07, 0xf2f0ea); K.bb(B.x0, B.x1, 0.5, 0.56, rz - 0.05, rz + 0.05, 0xf2f0ea);
+    for (let x = B.x0; x <= B.x1; x += 2.5) K.bb(x - 0.05, x + 0.05, 0, 1.07, rz - 0.05, rz + 0.05, 0xe4e2dc);
+  }
+  for (let x = B.x0 + 10; x < B.x1 - 4; x += 22) { K.bb(x - 1.1, x + 1.1, A.SEA.y - 4, -1.4, z - rail + 1, z + rail - 1, 0x9a9284, { uv: K.TX.stone }); K.bb(x - 1.6, x + 1.6, A.SEA.y - 0.2, A.SEA.y + 0.25, z - rail + 0.5, z + rail - 0.5, 0x8a8274); }
+}
 // the Nutline: a railway viaduct on stone piers along the park (x 290)
 function viaduct(){
   const V = A.VIADUCT;
@@ -380,6 +403,9 @@ function hills(){
       // the edge's mountains stand back from the playable area (they're the horizon, not a wall beside you)
       if (big) { if (b.id === 'edgeW') x = rr(-1100, -1060); if (b.id === 'edgeN') z = rr(-1100, -1060); if (b.id === 'edgeS') z = rr(1060, 1100); }
       const s = big ? rr(60, 110) : rr(40, 80), hh = big ? rr(50, 120) : rr(18, 46);
+      // (the passes over the world's seams stay open: a mountain on one is moved aside)
+      if (b.cutX) { const cx = (b.cutX[0] + b.cutX[1]) / 2, m = s * 1.05 + 18; if (Math.abs(x - cx) < m) x = cx + (x < cx ? -m : m); }
+      if (b.cut) { const cz = (b.cut[0] + b.cut[1]) / 2, m = s * 1.35 + 18; if (Math.abs(z - cz) < m) z = cz + (z < cz ? -m : m); }
       const col = big ? rpick([0x7a8c5e, 0x84946a, 0x72845a]) : rpick([0x6e8a4a, 0x76924e, 0x66804a]);
       K.shp(K.T.blob, x, hh * 0.25, z, s, hh, s * rr(0.8, 1.3), col, { ns: 1 }, rr(0, TAU));
       if (big && hh > 110) K.shp(K.T.blob, x, hh * 0.25 + hh * 0.72, z, s * 0.32, hh * 0.25, s * 0.32, 0xf2f2f2, null, rr(0, TAU));
@@ -417,7 +443,7 @@ function build(hx, w, api){
   part('roads', roads);
   part('lamps', lamps);
   part('water', water);
-  part('bridges', () => { goldenBridge(); millraceBridge(); });
+  part('bridges', () => { goldenBridge(); millraceBridge(); causeway(); });
   part('viaduct', viaduct);
   part('ridge', ridge);
   part('hills', hills);

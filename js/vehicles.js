@@ -170,7 +170,8 @@ function integrate(c, P, S, thr, hand, dt){
   P.w = -wl;
   c.h = wrap(c.h + P.w * dt);
   c.pos.x += P.vx * dt; c.pos.z += P.vz * dt;
-  const W = HX.WORLD_HALF || 1100;
+  // the world's edge: a wall, unless the world wraps round (js/wrap.js moves cars across; this is only its safety net)
+  const W = (HX.WORLD_HALF || 1100) + (HX.wrap && HX.wrap.on ? 600 : 0);
   if (Math.abs(c.pos.x) > W - 2) { c.pos.x = clamp(c.pos.x, -W + 2, W - 2); P.vx *= -0.3; }
   if (Math.abs(c.pos.z) > W - 2) { c.pos.z = clamp(c.pos.z, -W + 2, W - 2); P.vz *= -0.3; }
   P.ax = damp(P.ax, axl, 8, dt);

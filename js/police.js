@@ -1348,6 +1348,14 @@ const HeistPolice = {
     vA = new V3(); vB = new V3(); vE = new V3();
     S.seenCars = new WeakSet();
     origTick = HX.POL.tick;
+    // the world wrapped round someone (js/wrap.js): what the police know about where you are comes along
+    HX.on('wrap', (e) => { try {
+      const G = HX.G, near = (x, z) => Math.hypot(x - e.x, z - e.z) < e.r + 200;
+      if (G.lastKnown && near(G.lastKnown.x, G.lastKnown.z)) { G.lastKnown.x += e.dx; G.lastKnown.z += e.dz; }
+      if (S.circle && near(S.circle.x, S.circle.z)) { S.circle.x += e.dx; S.circle.z += e.dz; }
+      const h = S.heli; if (h && h.pos && near(h.pos.x, h.pos.z)) { h.pos.x += e.dx; h.pos.z += e.dz; if (h.aim) { h.aim.x += e.dx; h.aim.z += e.dz; } if (h.vis && h.vis.position) { h.vis.position.x += e.dx; h.vis.position.z += e.dz; } }
+      for (const c of HX.cars) if (c.ai && c.kind === 'police') { c.ai.goal = null; c.ai.route = null; c.ai.curb = null; }
+    } catch (err) { console.warn('HeistPolice wrap', err); } });
     HX.POL.tick = (dt) => {
       try { tick(dt); }
       catch (e) { console.error('HeistPolice.tick', e); if (++errs > 30) { console.warn('HeistPolice: falling back to the core police'); HX.POL.tick = origTick; } }
