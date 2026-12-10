@@ -1974,7 +1974,7 @@ function triggerAlarm(){
   for (const n of npcs) if (n.type === 'guard') n.hostile = true;
   sfx.alarm(); HX.fire('alarm');
   for (const p of G.players) if (isLocal(p)) toastFor(p, 'The alarm is ringing!', 'The cops are on their way');
-  if (G.step === 'holdup' || G.step === 'enter') setStep('vault');
+  if (G.step === 'holdup' || G.step === 'enter' || G.step === 'drive' || G.step === 'car') setStep('vault');
 }
 // what pressing act would do for this player right now (null: nothing)
 function promptKey(p){
@@ -1998,13 +1998,24 @@ function doAct(p, k){
   else if (k === 'holdup') { triggerAlarm(); for (const q of G.players) if (isLocal(q)) toastFor(q, 'Hands up!', 'Now crack the vault'); }
   else if (k === 'stash') finishMission();
 }
+// arriving at the bank counts however you came: the getaway car or any other, stopped anywhere near the bank, or on
+// foot by the door or inside (the vault can't be cracked until the mission knows you're there)
+function atBank(P){
+  return P.some(p => !p.down && (p.car ? p.car.pos.distanceTo(BANK.lot) < 40 && Math.abs(p.car.speed) < 6 : p.pos.distanceTo(BANK.door) < 24 || insideBank(p.pos)));
+}
+function arriveAtBank(P){
+  // the ride you came in is the getaway car now (if it's here)
+  const r = P.find(p => p.car && p.car.pos.distanceTo(BANK.lot) < 40);
+  if (r) G.car = r.car;
+  setStep('enter');
+}
 function missionTick(dt){
   if (G.phase !== 'play') return;
   G.missionT += dt;
   const P = G.players, c = G.car;
   switch (G.step) {
-    case 'car': if (P.every(p => p.car && p.car === P[0].car)) { G.car = P[0].car; setStep('drive'); } break;
-    case 'drive': if (c.pos.distanceTo(BANK.lot) < 13 && Math.abs(c.speed) < 6) setStep('enter'); break;
+    case 'car': if (P.every(p => p.car && p.car === P[0].car)) { G.car = P[0].car; setStep('drive'); } else if (atBank(P)) arriveAtBank(P); break;
+    case 'drive': if (atBank(P)) arriveAtBank(P); break;
     case 'enter': if (P.some(p => !p.car && insideBank(p.pos))) setStep('holdup'); break;
     case 'vault': {
       const holders = P.filter(p => !p.down && !p.car && p.in.actHold && promptKey(p) === 'vault').length;
