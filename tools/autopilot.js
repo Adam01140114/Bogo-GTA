@@ -62,7 +62,14 @@
       const spd = Math.abs(c.speed);
       const look = along(route, 7 + spd * 0.55);
       const off = dist > 25 ? lane : 0;                 // keep right (right of travel = (-dz, dx))
-      const ax = look.x - look.dz * off, az = look.z + look.dx * off;
+      let ax = look.x - look.dz * off, az = look.z + look.dx * off;
+      // something in the way (a car, a cop or anyone on foot): swerve to the side it isn't on, and slow down
+      const fx = -Math.sin(c.h), fz = -Math.cos(c.h), rx = Math.cos(c.h), rz = -Math.sin(c.h);
+      let block = null;
+      const ahead = (px, pz, w) => { const dx = px - c.pos.x, dz = pz - c.pos.z, along = dx * fx + dz * fz, side = dx * rx + dz * rz; if (along > 1.5 && along < 5 + spd * 1.3 && Math.abs(side) < w && (!block || along < block.along)) block = { along, side }; };
+      for (const o of HX.cars) if (o !== c && !o.remote) ahead(o.pos.x, o.pos.z, 2.6);
+      for (const n of HX.npcs) if (!n.dead) ahead(n.pos.x, n.pos.z, 1.8);
+      if (block) { const sw = block.side > 0 ? -1 : 1; ax += rx * sw * 4; az += rz * sw * 4; log.swerves = (log.swerves || 0) + 1; }
       const hd = Math.atan2(-(ax - c.pos.x), -(az - c.pos.z));
       const e = wrap(hd - c.h);
       const bend = nextBend(route);
@@ -70,11 +77,12 @@
       if (bend.d < 40) want = Math.min(want, 6 + (bend.d / 40) * (vmax - 6) * (bend.ang < 1 ? 1 : 0.6));
       if (!o.through) want = Math.min(want, 4 + dist * 0.5);
       if (Math.abs(e) > 0.6) want = Math.min(want, 6);
+      if (block) want = Math.min(want, 4 + block.along * 0.6);
       // stuck: throttle on, not moving -> back up with the wheel the other way
       if (backT > 0) { backT -= 16; pad.axes[0] = backSteer; set(7, 0); set(6, 1); continue; }
       if (spd < 0.6 && log.t > 1.5) stallT += 16; else stallT = 0;
       if (stallT > 1200) {
-        stallT = 0; backT = 1400; backSteer = e > 0 ? 1 : -1;
+        stallT = 0; backT = 1400 + 300 * (log.stalls.length % 3); backSteer = (e > 0 ? 1 : -1) * (log.stalls.length % 2 ? -1 : 1);   // the other way each time
         const near = (HX.boxesNear ? HX.boxesNear(c.pos.x, c.pos.z, 6) : []).filter((b) => !b.camOnly && Math.max(b.x0 - c.pos.x, c.pos.x - b.x1, b.z0 - c.pos.z, c.pos.z - b.z1) < 3.5)
           .map((b) => [b.x0, b.x1, b.z0, b.z1, b.y1].map((v) => Math.round(v * 10) / 10));
         const cars = HX.cars.filter((o2) => o2 !== c && o2.pos.distanceTo(c.pos) < 6).map((o2) => o2.kind + '@' + Math.round(o2.pos.x) + ',' + Math.round(o2.pos.z));

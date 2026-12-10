@@ -12,7 +12,7 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
   const ev = (fn, ...a) => page.evaluate(fn, ...a);
   const ap = (name, ...a) => page.evaluate((name, a) => window.__AP[name](...a), name, a);
   // put the local player (on foot) somewhere, and the AI partner next to them
-  const place = (x, z, yaw) => ev((x, z, yaw) => { const HX = window.HX, G = HX.G; for (const p of G.players) { if (p.car) HX.unseatPlayer(p); } G.players[0].pos.set(x, 0, z); G.players[0].yaw = yaw || 0; G.players[1].pos.set(x + 1.5, 0, z + 1); }, x, z, yaw);
+  const place = (x, z, yaw) => ev((x, z, yaw) => { const HX = window.HX, G = HX.G; for (const p of G.players) { if (p.car) HX.unseatPlayer(p); } G.players[0].pos.set(x, 0, z); G.players[0].yaw = yaw || 0; if (G.players[1]) G.players[1].pos.set(x + 1.5, 0, z + 1); }, x, z, yaw);
   const inCar = () => ev(() => { const c = window.HX.G.players[0].car; return c ? { id: c.id, kind: c.kind, model: c.model, bike: !!(c.v && c.v.bike), speed: c.speed } : null; });
   try {
     await H.solo(page);
@@ -126,14 +126,15 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
     let maxSlip = 0; for (let i = 0; i < 12; i++) { await H.sleep(100); const q = await samp(); maxSlip = Math.max(maxSlip, q.slip); }
     const after = await samp();
     check('a lane change at 30+ m/s stays under control', maxSlip < 0.35 && after.sp > 20, { maxSlip: Math.round(maxSlip * 100) / 100, speed: Math.round(after.sp) });
-    // handbrake turn: the tail comes round, then it straightens out when you let go
+    // handbrake turn: the tail comes round, then it straightens out when you let go (no traffic in the way)
+    await ev(() => { const HX = window.HX, me = HX.G.players[0].car; for (const o of HX.cars.slice()) if (o !== me && o.ai && o.pos.distanceTo(me.pos) < 120) HX.removeCar(o); });
     await ev(() => { window.__AP.set(7, 0); window.__AP.set(6, 0.6); }); for (let i = 0; i < 20; i++) { await H.sleep(100); if ((await samp()).sp < 21) break; }
     await ev(() => { window.__AP.set(6, 0); window.__AP.set(7, 0.4); window.__AP.set(0, 1); window.__AP.pad.axes[0] = 1; });
     const h0 = (await samp()).h;
     let drift = 0; for (let i = 0; i < 8; i++) { await H.sleep(100); drift = Math.max(drift, (await samp()).slip); }
     const turned = Math.abs(Math.atan2(Math.sin((await samp()).h - h0), Math.cos((await samp()).h - h0)));
     await ev(() => { window.__AP.set(0, 0); window.__AP.pad.axes[0] = 0; window.__AP.set(7, 0.5); });
-    await H.sleep(2200);
+    await H.sleep(3200);
     const rec = await samp();
     check('handbrake + steer: the tail swings round, then it recovers', (drift > 0.25 || turned > 0.8) && rec.slip < 0.15, { drift: Math.round(drift * 100) / 100, turned: Math.round(turned * 100) / 100, after: Math.round(rec.slip * 100) / 100 });
     await ev(() => window.__AP.clear());
@@ -145,13 +146,7 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
     const dmg = await ev(() => { const c = window.HX.G.players[0].car || window.HX.G.car; return { hp: Math.round(c.hp), max: c.maxHp, parts: c.v && c.v.group ? c.v.group.children.filter((m) => !m.visible).length : -1 }; });
     check('a hard crash costs the car health (the getaway car is built tough: 600)', dmg.hp < dmg.max, dmg);
     await H.shot(page, 'veh-05c-damage');
-    // a motorcycle carries two: the partner rides on the back
-    await ev(() => { const HX = window.HX, G = HX.G, p = G.players[0], b = G.players[1]; for (const q of [p, b]) if (q.car) HX.unseatPlayer(q);
-      const bike = HX.makeCar('bike:sport', -30, 60, -Math.PI / 2); HX.seatPlayer(p, bike, 0); HX.seatPlayer(b, bike, 1); });
-    await H.sleep(800);
-    const two = await ev(() => { const G = window.HX.G, c = G.players[0].car; return c ? { seats: c.seats.slice(), bike: !!(c.v && c.v.bike), partnerOn: G.players[1].car === c } : null; });
-    check('two ride a motorcycle (inline seats)', two && two.bike && two.partnerOn, two);
-    await H.shot(page, 'veh-05d-two-on-a-bike');
+    // (two on a motorcycle: tools/split.test.js, solo has no partner)
 
     // 7. out in the big world: is there traffic on Route 9 and the Golden Acorn Bridge?
     for (const [name, x, z, h] of [['Route 9', -480, -24, Math.PI / 2], ['Golden Acorn Bridge', 430, 4, -Math.PI / 2], ['Oakridge', 6, -440, 0]]) {

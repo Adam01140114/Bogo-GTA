@@ -33,6 +33,14 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
     await H.sleep(800);
     const st = await ev(() => ({ step: window.HX.G.step, seats: window.HX.G.car.seats.slice() }));
     check('both in the car: the mission moves on to the drive', st.step === 'drive', st);
+    // two on a motorcycle: player 1 drives, player 2 rides behind (inline seats)
+    await ev(() => { const HX = window.HX, G = HX.G, [a, b] = G.players; for (const q of [a, b]) if (q.car) HX.unseatPlayer(q);
+      const bike = HX.makeCar('bike:sport', -30, 60, -Math.PI / 2); HX.seatPlayer(a, bike, 0); HX.seatPlayer(b, bike, 1); });
+    await H.sleep(800);
+    const two = await ev(() => { const G = window.HX.G, c = G.players[0].car; return c ? { seats: c.seats.slice(), bike: !!(c.v && c.v.bike), partnerOn: G.players[1].car === c } : null; });
+    check('two ride a motorcycle (inline seats)', two && two.bike && two.partnerOn, two);
+    await H.shot(page, 'split-two-on-a-bike');
+    await ev(() => { const HX = window.HX, G = HX.G; for (const q of G.players) if (q.car) HX.unseatPlayer(q); HX.seatPlayer(G.players[0], G.car, 0); HX.seatPlayer(G.players[1], G.car, 1); });
     await H.sleep(1500);
     const pf = await H.perf(page), fps = await H.fps(page, 2000);
     console.log('  split screen at home: calls', pf.calls, 'tris', pf.tris, 'fps', fps);

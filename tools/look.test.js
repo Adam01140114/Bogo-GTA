@@ -18,7 +18,10 @@ const PLACES = {
   plaza:     [120, -222, 0.3, 'Burrowdale Plaza'],
   docks:     [556, -250, 0, 'Quay Road, Port Pinecone'],
   beach:     [868, 120, 0, 'Shore Road by Acorn Beach'],
-  golf:      [-10, 330, Math.PI * 0.9, 'past the golf course']
+  golf:      [-10, 330, Math.PI * 0.9, 'past the golf course'],
+  speedway:  [575, 200, -Math.PI / 2, 'Speedway Way, into Acorn Speedway'],
+  airport:   [-146, 690, Math.PI * 0.85, 'Airport Road, the apron and the runway'],
+  meadow:    [-330, 300, Math.PI * 0.6, 'the fields off Old Mill Road']
 };
 (async () => {
   const want = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(PLACES);

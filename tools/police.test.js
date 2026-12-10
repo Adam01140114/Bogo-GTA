@@ -103,8 +103,23 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
     await H.sleep(500);
     await ev(() => window.HeistPolice.debug.clear());
     await H.sleep(800);
-    const leaving = await ev(() => { const HX = window.HX, s = window.HeistPolice.state; const pol = HX.cars.filter((c) => c.ai && c.ai.pol && !c.wreck); return { cars: pol.length, leaving: pol.filter((c) => c.ai.mode === 'leave').length, heli: s.heli && s.heli.state, blocks: s.blocks.length }; });
+    const leaving = await ev(() => { const HX = window.HX, s = window.HeistPolice.state; const pol = HX.cars.filter((c) => c.ai && c.ai.pol && !c.wreck && c.ai.mode !== 'patrol'); /* (an ordinary patrol carries on patrolling) */ return { cars: pol.length, leaving: pol.filter((c) => c.ai.mode === 'leave').length, heli: s.heli && s.heli.state, blocks: s.blocks.length }; });
     check('stars cleared: police cars head off, the helicopter leaves, roadblocks go', leaving.leaving === leaving.cars && (!leaving.heli || leaving.heli !== 'fly') && leaving.blocks === 0, leaving);
+
+    // 6. busted: standing still next to a cop while wanted; running away first drains the bar
+    await ev(() => { const HX = window.HX, p = HX.G.players[0]; if (p.car) HX.unseatPlayer(p); p.pos.set(-30, 0, 58); p.hp = 100; window.HeistPolice.debug.setStars(2); });
+    await noPolice();
+    await ev(() => { const HX = window.HX, n = HX.makeNpc('cop', -28.6, 58, Math.PI / 2); n.hostile = false; });
+    await H.sleep(1200);
+    const mid = await ev(() => ({ bust: Math.round((window.HX.G.players[0]._bust || 0) * 100) / 100, bar: !document.querySelector('.view .prog').hidden && document.querySelector('.view .prog').className, text: document.querySelector('.view .prog div') && document.querySelector('.view .prog div').textContent }));
+    check('a cop next to you while you stand still: the "Getting busted" bar fills', mid.bust > 0.3 && /bust/.test(mid.bar || ''), mid);
+    await page.keyboard.down('KeyS'); await page.keyboard.down('ShiftLeft'); await H.sleep(1400); await page.keyboard.up('ShiftLeft'); await page.keyboard.up('KeyS');
+    const ran = await ev(() => ({ bust: Math.round((window.HX.G.players[0]._bust || 0) * 100) / 100, phase: window.HX.G.phase }));
+    check('running off breaks free (the bar drains)', ran.phase === 'play' && ran.bust < mid.bust, ran);
+    await ev(() => { const HX = window.HX, p = HX.G.players[0]; for (const n of HX.npcs) if (n.type === 'cop' && !n.dead) n.pos.set(p.pos.x + 1.4, 0, p.pos.z); });
+    let busted = null; for (let i = 0; i < 30 && !busted; i++) { await H.sleep(200); busted = await ev(() => window.HX.G.phase === 'fail' ? window.HX.G.fail + ' / ' + document.getElementById('endTitle').textContent : null); }
+    check('stay put and you\'re busted (the mission fails: "Busted!")', /busted \/ Busted!/.test(busted || ''), busted);
+    await H.shot(page, 'pol-06-busted');
   } catch (e) { fails++; console.log('ERROR', e.stack); }
   finally {
     const errs = t.errors.filter((e) => !/favicon/.test(e));

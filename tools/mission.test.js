@@ -78,15 +78,23 @@ const BANK = { lot: [70.5, -32], door: [77, -32], teller: [89.3, -34], vault: [9
     // 6. back to the car
     r = await ap('walkPath', [[95, -32], [90.6, -32], [90.6, -26.6], [84, -26.6], [79.5, -32]], { stop: 0.6 });
     if (!r.ok) await fail('walk out: ' + JSON.stringify(r));
-    const carAt = await ev(() => { const c = window.HX.G.car; return [c.pos.x, c.pos.z]; });
-    r = await ap('walkTo', carAt[0] + 1.8, carAt[1] + 1.2, { stop: 1.2 });
-    await ap('act');
+    await ap('walkPath', [[77.2, -32], [74.5, -32]], { stop: 0.7 });          // out through the sliding doors
+    // to the car (either side; it may have been shoved about while we were inside)
+    for (let k = 0; k < 4 && !(await ev(() => !!window.HX.G.players[0].car)); k++) {
+      const carAt = await ev(() => { const c = window.HX.G.car; return [c.pos.x, c.pos.z, c.h]; });
+      const sd = k % 2 ? -1 : 1, rx = Math.cos(carAt[2]), rz = -Math.sin(carAt[2]);
+      r = await ap('walkTo', carAt[0] + rx * 2.2 * sd, carAt[1] + rz * 2.2 * sd, { stop: 1.0 });
+      await ap('act'); await H.sleep(900);
+    }
     await until(() => !!window.HX.G.players[0].car, 5000, 'getting in with the cash');
     await until(() => window.HX.G.step === 'lose', 25000, 'step lose');
     await say('escaping');
     await H.shot(page, 'mission-05-escape');
 
     // 7. lose the cops: get out of the search circle and stay out of sight
+    // first ease off the bank's forecourt onto the street (like a player would before flooring it)
+    r = await ap('driveTo', 63, -32, { vmax: 7, arrive: 3.5, timeout: 15000, through: true });
+    console.log('onto the street:', r.ok ? 'ok' : r.err, Math.round(r.t) + 's', 'stalls', r.stalls.length);
     // (like a player: if the crew is wiped out, "Retry from the getaway" and go again)
     for (let attempt = 1; attempt <= 3; attempt++) {
       r = await ap('escape', 420000);
