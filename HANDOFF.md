@@ -99,6 +99,7 @@ The tests in `tools/` start their own server on a free port (see §7).
 | `js/mapui.js` | the pause-menu map (M), pins, the blue route on the minimap (`HX.map`) |
 | `js/race.js` | Acorn Speedway: its look, AI racers, the race and lap timer (`HX.race`) |
 | `js/aircraft.js` | Acorn Airport: its look, plane and helicopter models and flight (`HX.AIR`; vehicles.js hands `c.air` cars to it) |
+| `js/traffic.js` | the traffic drivers: perception, tempers, passing, give-way, sirens, deadlocks (`HX.TRAFFIC`; vehicles.js hands each cruising car to it) |
 | `js/nature.js` | grass, flowers, birds round each view; the water's ripples, swell and foam (`HeistNature.stats`) |
 | `js/wrap.js` | the wrap-around world: ghosts of the edge scenery and colliders, crossings, the radar past the edge (`HX.wrap`) |
 
@@ -171,6 +172,19 @@ Everything below is committed on `main` and checked with the headless tests in `
   cops and bots near them; traffic and parked cars stay where they are. `HX.fire('wrap', {dx, dz, x, z, r})` lets
   modules move what they keep (police.js moves the search area and the helicopter). Dynamic things (cars, people)
   on the far side of a seam aren't drawn until you cross.
+- Traffic (js/traffic.js): vehicles.js still spawns, parks and does the physics; every cruising car is driven by
+  `HX.TRAFFIC.drive(c, dt)`. A driver re-reads its surroundings every 0.12-0.18 s along its own path (lane, the next
+  crossing, the road out) and picks a state: drive, follow, stopline, yield, box (exit jammed), blocked, overtake,
+  uturn, pullover, evade. "Blocked" asks whether what's in front is queueing (a light, a crossing, a car waiting its
+  own turn: wait) or stuck (overtake after the driver's patience). Once a second `deadlockPass()` follows the
+  waits-on chain: a ring gets one car backing up; a long jam at a crossing picks another way out; a car stuck 75 s
+  far from every camera is recycled. `HX.TRAFFIC.stats` counts what they did, `driverOf(c)` shows a driver's mind,
+  `HX.VEH.noSpawn = true` stops spawning for staged tests (tools/traffic.test.js).
+  Off-duty police patrols are driven by a calm traffic driver too (police.js 'patrol'); 'leave' still steers
+  straight for its goal. Known: drivers occasionally clip something on a tight right turn (the River Drive corner
+  by the bridge) or bump while pulling out from very close behind; tools/traffic.test.js runs 7 staged scenes
+  and a 90 s soak (run it three times when changing the drivers: it's a little random by design).
+  Each driver's turn signals (c.blink -1/+1, c.hazard) show on the cars (js/cars.js amber corner lamps).
 - Three.js r128 traps met here: a Lambert material gets no `cameraPosition` (use the view matrix); `smoothstep` needs
   edge0 < edge1; `InstancedMesh.setColorAt` sizes its buffer by the current `count` (make `instanceColor` yourself
   before setting count to 0); a two-sided Lambert lights back faces from below (nature.js swaps in the front light).

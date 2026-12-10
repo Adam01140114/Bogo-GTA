@@ -74,6 +74,15 @@ to pin it. The minimap then draws a blue route there, like a sat-nav, and re-rou
   swings the tail out. Cars shove and spin each other in crashes (heavier ones win), and stop signs, lamps,
   hydrants, bins, benches and fences break.
 - Drive into the river or the sea and the car sinks.
+- **Traffic has drivers, not scripts.** Each car's driver has a temper (calm, impatient, timid, confident, or a
+  commercial driver in a van, truck or bus) and looks round a few times a second. Drivers keep their distance,
+  stop at red lights, stop at the end of a minor road and give way to the main road, take turns at country
+  crossings, never drive into a crossing they can't get out of, and turn left only when oncoming traffic is clear.
+  Something stuck in their lane (a parked car, a wreck, you) gets a honk, then they pull out and pass when the other
+  lane is clear far enough, squeeze past cars parked at the kerb, back up for room, or turn round if the road is
+  blocked for good. They pull over for sirens, swerve and honk at a wrong-way driver, keep right when you come up
+  fast, and work out stand-offs between themselves (one backs up and lets the others go). Nothing is ever
+  teleported away in view.
 - **Shoot the windshield** and you crack it; the driver is hit and the car coasts to a stop. Traffic motorcycles
   carry riders.
 - **Planes:** W / S (RT / LT) throttle up and down, A / D (stick) bank and turn, Space (stick up) climb, Shift or Q
@@ -134,6 +143,8 @@ modules in `js/` that plug into it through the `HX` object; each one is optional
   hills and forests; then every region), drawn with the town's kit and hidden past the fog.
 - `vehicles.js`: driving physics, crashes, breakable street props, motorcycles, traffic and parked cars, water.
 - `police.js`: the wanted level, the search circle, police tactics, the helicopter, roadblocks and spike strips.
+- `traffic.js`: the traffic's drivers: what each one sees, its temper, and how it decides (passing, giving way,
+  pulling over, getting out of jams).
 - `mapui.js`: the full-screen map (pause menu or M), pins and the blue route on the minimap.
 - `race.js`: Acorn Speedway: its kerbs, tyre walls, stands and pits, AI racers and the races.
 - `aircraft.js`: Acorn Airport, and the planes and helicopters (models and flight).
