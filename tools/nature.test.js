@@ -11,7 +11,7 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
   const carAt = (x, z, h) => ev((x, z, h) => { const HX = window.HX, p = HX.G.players[0]; if (!p.car) HX.seatPlayer(p, HX.G.car, 0); const c = p.car; c.pos.set(x, 0, z); c.h = h; c.speed = 0; c.ph = null; p.yaw = h; }, x, z, h);
   try {
     await H.solo(page);
-    await ev(() => { const P = window.HeistPolice; if (P && P.debug) P.debug.clear(); });
+    await ev(() => { const P = window.HeistPolice; if (P && P.debug) P.debug.clear(); if (window.HX.setTimeOfDay) window.HX.setTimeOfDay(12.5, Infinity); });
     check('the nature module is running', await ev(() => !!(window.HeistNature && window.HeistNature.stats && window.HeistNature.stats.water !== undefined)), await ev(() => window.HeistNature && window.HeistNature.stats));
     // in town: no grass ring (the town has its own lawns)
     await carAt(0, 3, 0); await H.sleep(1500);
@@ -33,7 +33,7 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
     console.log('  fields: with', pf1, fps1 + ' fps', ' without', pf0, fps0 + ' fps');
     check('the grass costs at most a few draw calls and stays cheap', pf1.calls - pf0.calls <= 4 && pf1.tris - pf0.tris < 90000, { with: pf1, without: pf0 });
     // the water ripples: the bay's surface really moves on a computer
-    await carAt(868, 120, Math.PI * 0.5 - 0.2); await H.sleep(2500);
+    await carAt(912, 245, -Math.PI * 0.5 + 0.35); await H.sleep(2500);
     const sea = await ev(() => { const HX = window.HX; let fine = 0, seen = 0; HX.scene.traverse((o) => { if (o.name === 'world-water') { seen++; if (o.geometry.attributes.position.count > 100) fine++; } }); return { seen, fine, prog: HX.renderer.info.programs.length }; });
     check('the bay is a fine mesh that swells (computer quality)', sea.fine >= 3, sea);
     await H.shot(page, 'nature-02-beach');
@@ -43,8 +43,8 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
     const birds = await ev(() => { const HX = window.HX, b = HX.scene.getObjectByName('nature-birds'), p = HX.G.players[0].car.pos, a = b.instanceMatrix.array; let near = 0; for (let i = 0; i < b.count; i++) { const dx = a[i * 16 + 12] - p.x, dz = a[i * 16 + 14] - p.z, y = a[i * 16 + 13]; if (Math.hypot(dx, dz) < 300 && y > 10) near++; } return { n: b.count, near }; });
     check('flocks of birds in the sky nearby', birds.near >= 6, birds);
     // night by the beach
-    await ev(() => { if (window.HeistArt && window.HeistArt.setHour) window.HeistArt.setHour(21.5); });
-    await carAt(868, 120, Math.PI * 0.5 - 0.2); await H.sleep(2500);
+    await ev(() => { if (window.HX.setTimeOfDay) window.HX.setTimeOfDay(22, Infinity); });
+    await carAt(912, 245, -Math.PI * 0.5 + 0.35); await H.sleep(2500);
     await H.shot(page, 'nature-04-beach-night');
   } catch (e) { fails++; console.log('ERROR', e.stack); }
   finally {

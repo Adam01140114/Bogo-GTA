@@ -24,7 +24,7 @@ const lin = (hex) => new T.Color(hex).convertSRGBToLinear();
 
 // ================================================================ grass and flowers
 function tuftGeo(blades, hMin, hMax, spread, base, tip){
-  const pos = [], col = [], nrm = [], cb = lin(base), ct = lin(tip);
+  const pos = [], col = [], nrm = [], cb = { r: base[0], g: base[1], b: base[2] }, ct = { r: tip[0], g: tip[1], b: tip[2] };
   const r = rng(4242 + blades);
   for (let b = 0; b < blades; b++) {
     const a = r() * Math.PI, w = 0.08 + r() * 0.06, h = hMin + r() * (hMax - hMin);
@@ -64,6 +64,10 @@ function windMat(fadeR){
   m.userData.fade = { value: fadeR };
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = K.uTime; sh.uniforms.uFade = m.userData.fade;
+    // both faces of a blade take the light of its up-facing normal (a two-sided Lambert would light the back from below)
+    sh.fragmentShader = sh.fragmentShader
+      .replace(/\(\s*gl_FrontFacing\s*\)\s*\?\s*vLightFront\s*:\s*vLightBack/g, 'vLightFront')
+      .replace(/\(\s*gl_FrontFacing\s*\)\s*\?\s*vIndirectFront\s*:\s*vIndirectBack/g, 'vIndirectFront');
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uFade;')
       .replace('#include <begin_vertex>', [
@@ -80,8 +84,9 @@ function windMat(fadeR){
         'transformed.x += sw * hh * hh * 1.1 * flip;',
         'transformed.z += sw * hh * hh * 0.45;',
         'transformed.y -= sw * hh * hh * 0.25;',
-        'float dc = distance(ip.xz, cameraPosition.xz);',
-        'transformed *= smoothstep(uFade, uFade * 0.7, dc);'
+        // (three.js doesn't give a Lambert material cameraPosition: the distance comes from the view matrix)
+        'float dc = length((modelViewMatrix * vec4(ip, 1.0)).xyz);',
+        'transformed *= 1.0 - smoothstep(uFade * 0.7, uFade, dc);'      // (smoothstep needs its edges in order)
       ].join('\n'));
   };
   return m;
@@ -89,6 +94,7 @@ function windMat(fadeR){
 const NO_GRASS = { lot: 1, plaza: 1, docks: 1, yard: 1, sand: 1, quay: 1 };
 // may a tuft grow here?
 function grassy(x, z){
+  if (HX.wrap && HX.wrap.wrapX) { x = HX.wrap.wrapX(x); z = HX.wrap.wrapX(z); }
   if (Math.abs(x) < 152 && Math.abs(z) < 152) return 0;                       // the town draws its own lawns
   if (A.waterAt(x, z)) return 0;
   const a = A.areaAt(x, z);
@@ -102,23 +108,26 @@ function grassy(x, z){
     const Tm = AP.terminal; if (x > Tm.x0 - 3 && x < Tm.x1 + 3 && z > Tm.z0 - 3 && z < Tm.z1 + 5) return 0;
   }
   const PT = A.PIT; if (PT && x > PT.x0 - 6 && x < PT.x1 + 6 && z > PT.z - 12 && z < PT.garageZ + 14) return 0;
-  if (HX.boxesNear) for (const b of HX.boxesNear(x, z, 0.6)) if (!b.off && x > b.x0 - 0.3 && x < b.x1 + 0.3 && z > b.z0 - 0.3 && z < b.z1 + 0.3 && (b.y1 === undefined || b.y1 > 0.15)) return 0;
+  // hills, woods and fenced pastures are grass (their colliders are just the area's fence); elsewhere nothing grows
+  // inside anything solid (a building, a wall, a prop)
   const bl = A.blockedAt(x, z);
-  if (bl && /pines/.test(bl.id)) return 0.45;                                // the forest floor: thinner
+  if (bl) return /pines/.test(bl.id) ? 0.45 : 1;                             // (the forest floor: thinner)
+  if (HX.boxesNear) for (const b of HX.boxesNear(x, z, 0.6)) if (!b.off && x > b.x0 - 0.3 && x < b.x1 + 0.3 && z > b.z0 - 0.3 && z < b.z1 + 0.3 && (b.y1 === undefined || b.y1 > 0.15)) return 0;
   return 1;
 }
 // the grass's tint where it grows (close to the ground's own colours)
-const TINT = { farm: [0xc4c46a, 0xaab45c], golf: [0x8ed06a, 0x7cc062], park: [0x7ec05a, 0x6aa84e], school: [0x92c464, 0x86b45a], suburb: [0x86b85c, 0x74a452], track: [0x86b85c, 0x7aa852] };
+// (the ground's colours, js/worldlook.js AREA_COL and groundCol, a touch more saturated)
+const TINT = { farm: [0xa8b85a, 0x96a84e], golf: [0x84c862, 0x74b858], park: [0x70b04e, 0x62a044], school: [0x8cbc5a, 0x7eac50], suburb: [0x7aac52, 0x6c9c48], track: [0x84b058, 0x76a24c], meadow: [0x88b058, 0x76a44c], airport: [0x88b058, 0x76a44c] };
 const FLOWER = [0xffffff, 0xf6e04a, 0xf49ac2, 0xb88af0, 0xff6a5a, 0xffb04a];
 function buildCell(i, j){
-  const r = rng(hash(i, j) + 17), per = N.low ? 16 : 40, tufts = [], flowers = [];
+  const r = rng(hash(i, j) + 17), per = N.low ? 16 : 52, tufts = [], flowers = [];
   const m = new T.Matrix4(), q = new T.Quaternion(), s = new T.Vector3(), p = new T.Vector3(), col = new T.Color();
   for (let k = 0; k < per; k++) {
     const x = (i + r()) * C, z = (j + r()) * C, rot = r(), sc = 0.75 + r() * 0.6, flip = r() < 0.5 ? -1 : 1, fl = r(), tn = r();
     const g = grassy(x, z); if (!g || r() > g) continue;
     p.set(x, 0, z); s.set(sc * flip, sc * (0.8 + rot * 0.5), sc); m.compose(p, q, s);
-    const a = A.areaAt(x, z), bl = A.blockedAt(x, z), n = A.fbm ? A.fbm(x * 0.012, z * 0.012) : 0.5;
-    const pal = a && TINT[a.kind] ? TINT[a.kind] : bl && /hills|edge|headland/.test(bl.id) ? [0x7a9a54, 0x6a8a4a] : bl && /pines/.test(bl.id) ? [0x5a7e44, 0x4e7040] : [0x94bc62, 0x7eac56];
+    const a = A.areaAt(x, z), bl = A.blockedAt(x, z), n = A.fbm ? A.fbm(x * 0.012, z * 0.012) : 0.5;      // (both wrap their own coordinates)
+    const pal = bl && /hills|edge|headland/.test(bl.id) ? [0x74904c, 0x667e44] : bl && /pines/.test(bl.id) ? [0x50743e, 0x466838] : a && TINT[a.kind] ? TINT[a.kind] : [0x8cb05a, 0x74a24c];
     col.set(n > 0.5 ? pal[0] : pal[1]).convertSRGBToLinear(); col.multiplyScalar(0.9 + tn * 0.25);
     tufts.push(m.elements.slice(), col.r, col.g, col.b);
     // wild flowers in the open grass (more on farms and in parks, none in the forest)
@@ -136,14 +145,17 @@ function grassInit(){
   N.low = HX.quality === 'low';
   N.R = N.low ? 30 : 50;
   const cellsMax = Math.ceil(Math.PI * Math.pow(N.R / C + 1.5, 2)) * 2 + 8;       // (two views in split screen)
-  const per = N.low ? 16 : 40;
-  const gGeo = tuftGeo(N.low ? 4 : 6, 0.32, 0.62, 0.42, 0x4a7a30, 0xb4d468);
+  const per = N.low ? 16 : 52;
+  // (the blades carry light and shade, dark at the root, bright at the tip; each tuft's tint is the ground's own colour)
+  const gGeo = tuftGeo(N.low ? 4 : 6, 0.32, 0.62, 0.42, [0.62, 0.66, 0.55], [1.18, 1.22, 0.98]);
   N.grass = new T.InstancedMesh(gGeo, windMat(N.R), cellsMax * per);
   N.flowers = new T.InstancedMesh(flowerGeo(), windMat(N.R), Math.ceil(cellsMax * per * 0.2));
   for (const im of [N.grass, N.flowers]) {
+    // (the colour buffer is made at full size before the count drops to 0: setColorAt would size it by the count)
+    im.instanceColor = new T.InstancedBufferAttribute(new Float32Array(im.instanceMatrix.count * 3).fill(1), 3);
+    im.instanceColor.setUsage(T.DynamicDrawUsage);
     im.count = 0; im.frustumCulled = false; im.receiveShadow = !N.low; im.castShadow = false; im.name = 'nature-grass';
     im.instanceMatrix.setUsage(T.DynamicDrawUsage);
-    im.setColorAt(0, new T.Color(1, 1, 1));                                         // makes instanceColor
     HX.scene.add(im);
   }
 }
@@ -231,6 +243,7 @@ function waterInit(){
           'float lap = sin(uTime * 0.8 + cq.y * 0.045) * 1.6 + sin(uTime * 1.3 + cq.y * 0.13) * 0.6;',
           'float brk = 0.55 + 0.45 * sin(cq.y * 0.9 + uTime * 1.1) * sin(cq.y * 0.37 - uTime * 0.7 + cq.x * 0.5);',
           'float foam = (1.0 - smoothstep(0.0, 3.2, cq.x - ' + f(SEA.x) + ' - lap)) * step(' + f(SEA.x - 3) + ', cq.x) * brk;',
+          'foam = max(foam, (1.0 - smoothstep(0.0, 2.6, ' + f(SEA.x1 || 1100) + ' - cq.x + lap * 0.5)) * step(' + f(SEA.x + 40) + ', cq.x) * brk * 0.9);',
           'vec2 le = (cq - vec2(' + f(LK.x) + ', ' + f(LK.z) + ')) / vec2(' + f(LK.rx) + ', ' + f(LK.rz) + ');',
           'float ld = length(le); foam = max(foam, smoothstep(0.9, 0.99, ld + sin(uTime * 0.9 + atan(le.y, le.x) * 9.0) * 0.012) * step(ld, 1.2) * brk * 0.8);',
           'float qw = min(abs(cq.x - ' + f(RV.x0) + '), abs(cq.x - ' + f(RV.x1) + '));',
@@ -329,6 +342,7 @@ window.HeistNature = {
     try { if (N.grass) grassFrame(); } catch (e) { if (N.errs++ < 5) console.error('HeistNature.grass', e); }
     try { if (N.birds) birdsFrame(dt); } catch (e) { if (N.errs++ < 5) console.error('HeistNature.birds', e); }
   },
-  get stats(){ return N.stats; }
+  get stats(){ return N.stats; },
+  debug: { windMat: (r) => windMat(r) }
 };
 })();

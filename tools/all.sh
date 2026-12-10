@@ -2,7 +2,7 @@
 # every test in a row (one Chrome at a time); the summary at the end. From the repo root: sh tools/all.sh
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p tools/.out
-for t in features police vehicles race air nature polish split sounds; do
+for t in features police vehicles race air nature wrap polish split sounds; do
   printf '%-10s ' "$t"; nice -n 5 node tools/$t.test.js > tools/.out/all-$t.log 2>&1; tail -1 tools/.out/all-$t.log
 done
 printf '%-10s ' online; nice -n 5 node tools/online-test.js > tools/.out/all-online.log 2>&1; tail -1 tools/.out/all-online.log

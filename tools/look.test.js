@@ -30,7 +30,9 @@ const PLACES = {
   try {
     await H.solo(page);
     await ev(() => { const P = window.HeistPolice; if (P && P.debug) P.debug.clear(); });
-    if (process.env.NIGHT) await ev(() => { if (window.HeistArt && window.HeistArt.setHour) window.HeistArt.setHour(22); });
+    // (HOUR=13.5 picks any hour; NIGHT=1 is 22:00; otherwise the game's own clock)
+    const hour = process.env.NIGHT ? 22 : process.env.HOUR ? +process.env.HOUR : null;
+    if (hour !== null) await ev((h) => { if (window.HX.setTimeOfDay) window.HX.setTimeOfDay(h, Infinity); }, hour);
     console.log('world look:', JSON.stringify(await ev(() => window.HeistWorldLook && window.HeistWorldLook.stats)));
     for (const k of want) {
       const [x, z, h, label] = PLACES[k];

@@ -651,8 +651,10 @@ const HeistLife = {
       // everything in the air: another instanced mesh
       const NF = low ? 3 : 4, PER = low ? 4 : 6, NFP = NP;
       flyMesh = new T.InstancedMesh(buildFlyerGeo(), new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true, side: T.DoubleSide }), NF * PER + NFP);
+      // (the colour buffer is made at full size first: setColorAt sizes it by the count, and the count starts at 0,
+      //  which left the birds drawn with an empty buffer: invisible, and a GL warning every frame)
+      flyMesh.instanceColor = new T.InstancedBufferAttribute(new Float32Array(flyMesh.instanceMatrix.count * 3).fill(1), 3);
       flyMesh.castShadow = false; flyMesh.receiveShadow = false; flyMesh.count = 0; flyMesh.frustumCulled = false;
-      flyMesh.setColorAt(0, new T.Color(1, 1, 1));
       HX.scene.add(flyMesh);
       for (let k = 0; k < NF; k++) {
         const fl = { c: new T.Vector3(rnd(-80, 80), 35, rnd(-80, 80)), h: rnd(0, 6.28), spd: rnd(6, 9), alt: rnd(26, 42), seed: rnd(0, 9), birds: [] };

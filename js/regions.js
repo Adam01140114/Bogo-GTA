@@ -411,10 +411,13 @@ function beach(){
   K.bb(P.x0 - 8, P.x0 - 2, 0, 2.6, P.z1 + 3, P.z1 + 7, 0xf8e8f0); K.bb(P.x0 - 8.3, P.x0 - 1.7, 2.6, 2.9, P.z1 + 2.7, P.z1 + 7.3, 0xe86a8a);
   K.col(P.x0 - 8, P.x0 - 2, P.z1 + 3, P.z1 + 7, 3);
   K.pushF(P.x0 - 5, 0, P.z1 + 3, PI); K.qd(0, 3.5, 0, 5.2, 1.1, 0, 0xffffff, { uv: K.CS.icecream, glow: 0xffe0f0, gi: 0.6, th: 0.4 }); K.popF();
+  // the beach car park by Shore Road: its own asphalt (the ground is coloured in 50 m squares, too coarse for it)
+  { const L = A.AREAS.find((q) => q.id === 'beachLot'); if (L) { K.tiles(4, L.x0, L.x1, L.z0, L.z1, 0.015, K.TX.asphalt, 0x6c7076, 6, { ns: 1 }); K.bb(L.x0 - 0.15, L.x0 + 0.15, 0, 0.14, L.z0, L.z1, 0xc8c4bc); K.bb(L.x1 - 0.15, L.x1 + 0.15, 0, 0.14, L.z0, L.z1, 0xc8c4bc); } }
   // umbrellas, towels and palms on the sand
   for (let k = 0; k < 70; k++) {
     const x = rr(882, 922), z = rr(-540, 690);
     if (A.roadGap(x, z, 6) < 3 || A.waterAt(x, z) || (z > P.z0 - 6 && z < P.z1 + 10 && x < P.x0)) continue;
+    { const ar = A.areaAt(x, z); if (ar && ar.kind === 'lot') continue; }          // (not in the car park)
     if (R() < 0.55) {
       const c = rpick([0xd8402a, 0x2a6ab0, 0xe8c25a, 0x3a8a4a, 0xe86a8a]), ty = rr(0, PI), tc = rpick([0xf4f0e6, 0xe8c25a, 0x6aa8c8]);
       K.deco(() => { K.cy(x, 0, z, 0.05, 2.4, 0xf4f0e6, null, 4); K.shp(K.T.cone, x, 2.55, z, 1.4, 0.6, 1.4, c, { wa: 0.01 }); K.qdr(x + 1.6, 0.03, z, 0.9, 1.8, ty, -HP, tc, { ns: 1 }); });
