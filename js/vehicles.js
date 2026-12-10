@@ -43,6 +43,8 @@ const STATS = {
   racer: { m: 900, hl: 2.35, hw: 1.08, a: 1.32, b: 1.34, cgH: 0.42, acc: 14.5, vmax: 64, brake: 22, mu: 2.05, steer: 0.52, sens: 17, assist: 0.72, hb: 0.32, gears: 6, eng: { idle: 60, red: 300, filt: 2400, vol: 1.15 } },
   van: { m: 2100, hl: 2.35, hw: 1.02, a: 1.4, b: 1.4, cgH: 0.9, acc: 5.8, vmax: 31, mu: 1.22, steer: 0.58, eng: { idle: 30, red: 120, filt: 700 } },
   icecream: { m: 2300, hl: 2.35, hw: 1.02, a: 1.4, b: 1.4, cgH: 1.0, acc: 4.8, vmax: 27, mu: 1.16, steer: 0.58, eng: { idle: 30, red: 115, filt: 650 } },
+  ambulance: { m: 2600, hl: 2.35, hw: 1.02, a: 1.4, b: 1.4, cgH: 0.95, acc: 6.8, vmax: 37, brake: 14, mu: 1.28, steer: 0.58, assist: 0.65, eng: { idle: 30, red: 125, filt: 720 } },
+  tow: { m: 5200, hl: 3.75, hw: 1.22, a: 2.0, b: 2.6, cgH: 1.1, acc: 4.6, vmax: 30, brake: 11, mu: 1.08, steer: 0.55, sens: 16, rest: 0.08, gears: 6, eng: { idle: 24, red: 95, filt: 520 } },
   pickup: { m: 1900, hl: 2.32, hw: 1.02, a: 1.4, b: 1.44, cgH: 0.7, acc: 7, vmax: 35, mu: 1.32, eng: { idle: 28, red: 125, filt: 650 } },
   truck: { m: 6500, hl: 3.75, hw: 1.22, a: 2.0, b: 2.6, cgH: 1.2, acc: 4.2, vmax: 28, brake: 10, mu: 1.05, steer: 0.55, sens: 16, rest: 0.08, gears: 6, eng: { idle: 22, red: 90, filt: 480 } },
   bus: { m: 11000, hl: 5.62, hw: 1.28, a: 3.0, b: 3.3, cgH: 1.3, acc: 3.3, vmax: 24, brake: 9, mu: 1.0, steer: 0.62, sens: 18, rest: 0.06, eng: { idle: 20, red: 80, filt: 420 } },
@@ -97,6 +99,7 @@ const pac = (a) => Math.sin(1.35 * Math.atan(9 * a));
 // ================================================================ driving
 function drive(c, thr, steer, hand, dt){
   if (!c || c.remote || !c.pos) return;
+  if (c.carried) { c.speed = 0; c.steer = 0; if (c.ph) { c.ph.vx = c.ph.vz = c.ph.w = 0; c.ph.sp = 0; } return; }     // up on a tow truck (js/events.js moves it)
   if (c.air) { if (HX.AIR && HX.AIR.fly) HX.AIR.fly(c, thr, steer, hand, dt); return; }      // planes and helicopters fly themselves (js/aircraft.js)
   const t0 = now();
   const P = phys(c), S = P.S;
@@ -331,9 +334,9 @@ function collide(dt){
   const t0 = now();
   const cars = HX.cars;
   // cars nobody drove this tick still roll, slide and stop
-  for (let i = 0; i < cars.length; i++) { const c = cars[i]; if (c.remote || c.air) continue; const P = phys(c); if (P.driven !== TICK) drive(c, 0, 0, true, dt); }
+  for (let i = 0; i < cars.length; i++) { const c = cars[i]; if (c.remote || c.air || c.carried) continue; const P = phys(c); if (P.driven !== TICK) drive(c, 0, 0, true, dt); }
   for (let i = 0; i < cars.length; i++) {
-    const c = cars[i]; if (c.air) continue;
+    const c = cars[i]; if (c.air || c.carried) continue;
     const P = phys(c);
     if (c.remote) {
       // another page moves it: our view of its velocity comes from its snapshots; it doesn't move for us
@@ -347,9 +350,9 @@ function collide(dt){
   // vehicles against each other (two passes settle piles)
   pairs.length = 0;
   for (let i = 0; i < cars.length; i++) {
-    const a = cars[i], Pa = a.ph; if (a.air) continue;
+    const a = cars[i], Pa = a.ph; if (a.air || a.carried) continue;
     for (let j = i + 1; j < cars.length; j++) {
-      const b = cars[j], Pb = b.ph; if (b.air) continue;
+      const b = cars[j], Pb = b.ph; if (b.air || b.carried) continue;
       const R = Pa.S.R + Pb.S.R;
       if (Math.abs(a.pos.x - b.pos.x) > R || Math.abs(a.pos.z - b.pos.z) > R) continue;
       if (a.remote && b.remote) continue;
@@ -380,7 +383,7 @@ function collide(dt){
   PERF.props += now() - tp;
   // after the pushes: the public fields, damage, water
   for (let i = 0; i < cars.length; i++) {
-    const c = cars[i], P = c.ph; if (c.air) continue;
+    const c = cars[i], P = c.ph; if (c.air || c.carried) continue;
     if (!c.remote) {
       finish(c, P);
       // a remote bike's crash into a wall is ours to judge on the host (its riders' seats are the host's)
@@ -806,7 +809,7 @@ function seen(x, z){
 }
 function clearAt(x, z, r){ for (const o of HX.cars) if (Math.abs(o.pos.x - x) < r && Math.abs(o.pos.z - z) < r) return false; return true; }
 const isMine = (c) => c.ai && c.ai.mode === 'cruise';
-function crewish(c){ const g = G(); return c.kind === 'getaway' || c === g.car || c.seats.some(s => s !== null) || (c.ph && HX.time - c.ph.playerT < 20); }
+function crewish(c){ const g = G(); return c.kind === 'getaway' || c.evt || c === g.car || c.seats.some(s => s !== null) || (c.ph && HX.time - c.ph.playerT < 20); }
 // a road near a player: a point 95-210 m away in any direction, its nearest node, one of that node's roads
 // (picking from the whole 2 km network and throwing away the far ones starved the countryside of traffic)
 function localEdge(){
@@ -819,7 +822,7 @@ function localEdge(){
 function spawnTrafficCar(){
   const R = HX.roads;
   for (let tries = 0; tries < 14; tries++) {
-    const e = tries < 10 ? localEdge() : randomEdge(); if (!e || e.len < 12 || e.kind === 'track') continue;
+    const e = tries < 10 ? localEdge() : randomEdge(); if (!e || e.len < 12 || e.kind === 'track' || e.works) continue;
     const t = rnd(0.15, 0.85), fwd = Math.random() < 0.5;
     const a = fwd ? e.a : e.b, b = fwd ? e.b : e.a, ux = (b.x - a.x) / e.len, uz = (b.z - a.z) / e.len, lane = e.lane || 3.5;
     const x = a.x + (b.x - a.x) * t - uz * lane, z = a.z + (b.z - a.z) * t + ux * lane;
@@ -827,10 +830,13 @@ function spawnTrafficCar(){
     if (d < 80 || d > 220) continue;
     // out of sight, or far enough that the fog hides it popping in (open country and bridges have nothing to hide behind)
     if (!clearAt(x, z, 14) || (d < 160 && seen(x, z))) continue;
+    if (HX.TRAFFIC && HX.TRAFFIC.spotBlocked && HX.TRAFFIC.spotBlocked(x, z)) continue;     // (not into a crash scene)
     const g = G();
     if (g.car && Math.hypot(g.car.pos.x - x, g.car.pos.z - z) < 20) continue;
-    const c = HX.makeCar(TRAFFIC_MODEL(), x, z, Math.atan2(-ux, -uz));
+    // what's on the road follows the clock (js/traffic.js: buses by day, bakery trucks at dawn, taxis at night)
+    const c = HX.makeCar(HX.TRAFFIC && HX.TRAFFIC.model ? HX.TRAFFIC.model() : TRAFFIC_MODEL(), x, z, Math.atan2(-ux, -uz));
     c.ai = cruiseAI(c, a, b);
+    if (HX.TRAFFIC && HX.TRAFFIC.trip) { try { HX.TRAFFIC.trip(c); } catch (e) { console.warn('trip', e); } }
     const sp = (e.speed || 11) * c.ai.pers * 0.8; c.speed = sp; const P = phys(c); P.vx = -ux * 0 + -Math.sin(c.h) * sp; P.vz = -Math.cos(c.h) * sp; P.sp = sp;
     return c;
   }
@@ -884,7 +890,8 @@ function populateInner(dt){
   if (POP.t > 0) return;
   POP.t = 0.4;
   // traffic: keep a sensible number around the players; drop what's far
-  const lowQ = low(), want = lowQ ? 10 : 18;
+  // (how many follows the clock: rush hours busy, the small hours nearly empty)
+  const lowQ = low(), want = Math.max(3, Math.round((lowQ ? 10 : 18) * (HX.TRAFFIC && HX.TRAFFIC.density ? HX.TRAFFIC.density() : 1)));
   let n = 0;
   for (const c of cars.slice()) {
     if (!isMine(c) && !(c.ai && c.ai.mode === 'idle')) continue;
@@ -915,7 +922,11 @@ function populateInner(dt){
     const i = look[k], sp = spots[i];
     if (sp.car && HX.cars.indexOf(sp.car) < 0) sp.car = null;
     const pit = sp.kind === 'pit';
-    if (sp.car || (!pit && hash1(i) > 0.42)) continue;
+    // (how full: homes at night, the shops and the school by day; never a space someone's driving to, or in roadworks)
+    const fill = HX.TRAFFIC && HX.TRAFFIC.parkFill ? HX.TRAFFIC.parkFill(sp) : 0.42;
+    if (sp.car || (!pit && hash1(i) > fill)) continue;
+    if (sp.res && HX.cars.indexOf(sp.res) >= 0 && sp.res.ai) continue;
+    if (!pit && HX.TRAFFIC && HX.TRAFFIC.spotBlocked && HX.TRAFFIC.spotBlocked(sp.x, sp.z)) continue;
     const d = nearestPlayerD(sp.x, sp.z);
     if (pit ? d > 320 || !clearAt(sp.x, sp.z, 3) : d < 40 || d > 150 || !clearAt(sp.x, sp.z, 4.5) || seen(sp.x, sp.z)) continue;
     const c = HX.makeCar(pit ? 'race:racer:' + (i % 8) : spotModel(i), sp.x, sp.z, sp.h || 0);
@@ -1524,7 +1535,7 @@ function propsFrame(dt){
 function bodyVsCars(pos, onHit){
   const cars = HX.cars;
   for (let i = 0; i < cars.length; i++) {
-    const c = cars[i]; if (c.pos.y < -0.8 || (c.air && c.pos.y > 1.5)) continue;      // (not an aircraft overhead)
+    const c = cars[i]; if (c.pos.y < -0.8 || ((c.air || c.carried) && c.pos.y > 0.6)) continue;      // (not an aircraft overhead)
     const S = c.ph ? c.ph.S : statsFor(c), R = S.R + 0.6;
     const dx = pos.x - c.pos.x, dz = pos.z - c.pos.z;
     if (dx > R || dx < -R || dz > R || dz < -R) continue;
@@ -1648,7 +1659,7 @@ function npcRiders(dt){
     for (const c of HX.cars) {
       const player = c.seats && c.seats.some((q) => q !== null && q !== undefined);
       const driven = c.ai && !c.vspot && c.ai.mode !== 'parked' && c.ai.mode !== 'idle' && c.ai.mode !== 'block' && !(c.ai.pol && c.crew <= 0 && !c.ai.driverDead);
-      if (player || !driven || c.wreck || !c.v || c.air) { if (RIDERS.has(c)) dropRider(c); continue; }
+      if (player || !driven || c.wreck || !c.v || c.air || c.carried) { if (RIDERS.has(c)) dropRider(c); continue; }
       const d = nearestCamD(c.pos.x, c.pos.z);
       if (d > (c.v.bike ? 90 : 55)) { if (RIDERS.has(c)) dropRider(c); continue; }
       cand.push([d - (c.v.bike ? 1000 : 0), c]);
@@ -1685,6 +1696,7 @@ function init(hx){
   VEH.hasRider = (c) => RIDERS.has(c);
   VEH.seenAt = (x, z) => losV1 ? seen(x, z) : true;        // can a camera see this spot? (true when unsure)
   VEH.cruise = (c, dt) => cruise(c, dt);
+  VEH.spots = () => spotsList();
   VEH.vel = (c) => { const P = phys(c); return { x: P.vx, z: P.vz, w: P.w }; };
   VEH.push = (c, ix, iz) => { if (c.remote) return; const P = phys(c); P.vx += ix / P.S.m; P.vz += iz / P.S.m; };
   // the people pushers other modules reach through HX use ours too

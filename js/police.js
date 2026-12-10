@@ -278,7 +278,7 @@ function onNpcDown(d){
 function onCarjack(d){
   const G = HX.G; if (!G.host || !d || !d.car) return;
   const c = d.car, p = d.by;
-  if (c.kind === 'police' || c.kind === 'patrol' || polCar(c)) {
+  if (c.kind === 'police' || c.kind === 'patrol' || c.svc === 'police' || polCar(c)) {
     // a patrol car (kind 'patrol', see driveUnit): the core only unloads 'police' cars itself
     if (c.kind !== 'police' && c.crew > 0) HX.unloadCops(c);
     c.kind = 'police';

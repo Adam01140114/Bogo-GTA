@@ -113,6 +113,23 @@ function makeAtlas(variant, plate){
     x.fillStyle = '#f4f1ea'; x.beginPath(); x.moveTo(22, 140); x.lineTo(50, 140); x.lineTo(46, 180); x.lineTo(26, 180); x.closePath(); x.fill();
     x.fillStyle = '#7a4a26'; x.fillRect(24, 146, 24, 6);
     x.fillStyle = '#2f8f5a'; x.fillRect(0, 192, 128, 64); x.fillStyle = '#f4f1ea'; x.font = 'bold 22px system-ui, sans-serif'; x.fillText('ACORN', 64, 218); x.fillText('TRANSIT', 64, 242);
+  } else if (variant === 'ambulance') {
+    // white sides, a red band, the name and the blue star of life (R_SIDE), the name again for the bonnet (R_C)
+    x.fillStyle = '#f6f6f2'; x.fillRect(0, 64, 256, 128);
+    x.fillStyle = '#d8342a'; x.fillRect(0, 150, 256, 22); x.fillStyle = '#f5b82e'; x.fillRect(0, 172, 256, 6);
+    x.fillStyle = '#2a5ad8'; for (let i = 0; i < 3; i++) { x.save(); x.translate(44, 112); x.rotate(i * Math.PI / 3); x.fillRect(-7, -30, 14, 60); x.restore(); }
+    x.fillStyle = '#f6f6f2'; x.fillRect(42, 96, 4, 32); x.beginPath(); x.arc(44, 98, 4, 0, TAU); x.fill();
+    x.fillStyle = '#d8342a'; x.font = 'bold 30px system-ui, sans-serif'; x.textAlign = 'left'; x.fillText('AMBULANCE', 82, 110);
+    x.fillStyle = '#2a3a5a'; x.font = 'italic 13px system-ui, sans-serif'; x.fillText('Acorn City Rescue', 86, 134); x.textAlign = 'center';
+    x.fillStyle = '#ffffff'; x.fillRect(0, 192, 128, 64); x.fillStyle = '#d8342a'; x.font = 'bold 20px system-ui, sans-serif';
+    x.save(); x.translate(64, 224); x.scale(-1, 1); x.fillText('AMBULANCE', 0, 0); x.restore();
+  } else if (variant === 'tow') {
+    // Hazel's Towing on the doors: a hazelnut, the name, the number
+    x.fillStyle = '#e8a41c'; x.fillRect(0, 64, 256, 64);
+    x.fillStyle = '#7a4a26'; x.beginPath(); x.ellipse(30, 98, 17, 20, 0, 0, TAU); x.fill();
+    x.fillStyle = '#4e2e18'; x.beginPath(); x.ellipse(30, 82, 15, 7, 0, 0, TAU); x.fill();
+    x.fillStyle = '#1b1c20'; x.font = 'bold 26px system-ui, sans-serif'; x.textAlign = 'left'; x.fillText("HAZEL'S", 56, 90);
+    x.font = 'bold 15px system-ui, sans-serif'; x.fillText('TOWING  24/7', 58, 114); x.textAlign = 'center';
   } else if (variant === 'sportbike' || variant === 'scooter' || variant === 'chopper' || variant === 'pbike') {
     const name = { sportbike: 'HARE  RR', scooter: 'Zippy', chopper: 'WILD HOG', pbike: 'POLICE' }[variant];
     x.fillStyle = variant === 'pbike' ? '#ffffff' : variant === 'chopper' ? '#1b1c20' : '#ffffff'; x.fillRect(0, 64, 256, 64);
@@ -294,6 +311,9 @@ const PAL = {
   truck: [{ body: 0xc8803c, box: 0xf7ecd6, rim: 0xd8d8d4 }, { body: 0x7a4a26, box: 0xf7ecd6, rim: 0xd8d8d4 }],
   icecream: [{ body: 0xffd6e4, trim: 0x9fe3c8, rim: 0xf3efe4 }, { body: 0xd6f2ff, trim: 0xffb0c8, rim: 0xf3efe4 }],
   bus: [{ body: 0xf2f0ea, trim: 0x2f8f5a, rim: 0xc8ccd2 }],
+  // the services (js/events.js sends them): Acorn Ambulance, Hazel's Towing (a flatbed)
+  ambulance: [{ body: 0xf6f6f2, trim: 0xd8342a, rim: 0xc8ccd2 }],
+  tow: [{ body: 0xe8a41c, bed: 0x3a3c40, rim: 0xd8d8d4 }],
   sportbike: [[0xd8342a, 0xf4f1ea], [0x2a6ad8, 0xf4f1ea], [0x8fd13a, 0x1b1c20], [0x1b1c20, 0xe8862e]].map(([b, t]) => ({ body: b, trim: t, rim: 0x2a2c30 })),
   scooter: [0x9fe3c8, 0xffd6e4, 0xf2c14e, 0x5bbad6, 0xf3efe4].map(b => ({ body: b, trim: 0xf3efe4, rim: 0xd8d8d4 })),
   chopper: [[0x1b1c20, 0xe8b84a], [0x7a1e18, 0xe8b84a], [0x2f527e, 0xf4f1ea]].map(([b, t]) => ({ body: b, trim: t, rim: 0xc8ccd2 })),
@@ -602,6 +622,17 @@ function buildVan(pal, variant){
     });
     for (let i = 0; i < 9; i++) B.matte.add(xf(box(0.42, 0.03, 0.21), 1.22, 2.12, 0.15 + i * 0.21, 0, 0, -0.35), i % 2 ? 0xfff4f0 : 0xf07aa0);
     B.glass.add(xf(box(0.03, 0.5, 1.4), 1.02, 1.86, 1.05), 0x1e2a36);
+  } else if (variant === 'ambulance') {
+    // a white roof cap, the light bar over the cab, flashers at the back corners, the red band round the nose
+    B.paint.add(xf(box(1.6, 0.03, 2.6), 0, 2.33, 0.75), 0xf6f6f2);
+    tag('lightbar', () => {
+      B.matte.add(xf(sbox(1.5, 0.08, 0.36, 0.03), 0, 2.34, -0.55), 0x2a2c30);
+      B.red.add(xf(sbox(0.66, 0.16, 0.32, 0.05), -0.38, 2.44, -0.55));
+      B.blue.add(xf(sbox(0.66, 0.16, 0.32, 0.05), 0.38, 2.44, -0.55));
+    });
+    for (const sx of [-1, 1]) (sx < 0 ? B.red : B.blue).add(xf(sbox(0.2, 0.14, 0.06, 0.02), sx * 0.86, 2.18, 2.3));
+    B.paint.add(xf(box(2.06, 0.22, 0.04), 0, 0.95, -2.29), pal.trim);
+    B.paint.add(xf(quad(0.9, 0.45), 0, 1.0, -2.36, -0.15, Math.PI, 0), 0xffffff, uvRect([0, 192, 128, 256]));
   } else {
     // a yellow roof cap and a little duck on top
     B.paint.add(xf(box(1.6, 0.03, 2.6), 0, 2.33, 0.75), 0xf5b82e);
@@ -777,6 +808,58 @@ function buildTruck(pal){
   return B;
 }
 
+// a Hazel's Towing flatbed: the box truck's snub cab, a long flat bed with rails and a winch, an amber bar on the roof
+// (js/events.js winches broken-down cars up onto it)
+function buildTow(pal){
+  const B = newB(), I = B.info, W = 2.36, ay = 0.54, ar = 0.6;
+  I.wheels = [[-1.06, 0.53, -2.45], [1.06, 0.53, -2.45], [-1.06, 0.53, 2.15], [1.06, 0.53, 2.15]];
+  I.wheelScale = 1.42; I.wheelWide = 1.35; I.dims = [3.7, 1.22]; I.width = W;
+  I.seats = [[-0.5, 1.12, -2.6], [0.5, 1.12, -2.6]]; I.exitW = 2.9; I.reach = 5.2; I.exhaust = [1.12, 3.4, -1.42];
+  I.bedY = 1.28; I.bedZ = 1.05;                    // where a carried car sits (its centre, relative to the truck)
+  const top = [[-3.62, 0.42], [-3.68, 0.72], [-3.64, 1.5], [-3.46, 2.52], [-3.22, 2.74], [-1.5, 2.76], [-1.42, 2.6], [-1.4, 0.42]];
+  B.paint.add(profile(hullPts(top, [-2.45], ar, ay, 0.42), W, 0.1, 2), pal.body);
+  archTrim(B, -2.45, ay, ar, W, 0x2a2c30);
+  // the bed: a dark deck with ribs, rails along the sides, a headboard behind the cab with the winch on it
+  B.matte.add(xf(box(1.9, 0.34, 5.0), 0, 0.78, 1.1), 0x24262a);
+  B.paint.add(xf(sbox(2.4, 0.16, 5.1, 0.04), 0, 1.12, 1.12), pal.bed);
+  for (let i = 0; i < 9; i++) B.matte.add(xf(box(2.3, 0.03, 0.08), 0, 1.215, -1.1 + i * 0.56), 0x55585f);
+  for (const s of [-1, 1]) {
+    B.chrome.add(xf(box(0.06, 0.08, 4.9), s * 1.18, 1.3, 1.15), 0xc8ccd2);
+    for (const z of [-1.2, 0.4, 2.0, 3.5]) B.chrome.add(xf(box(0.05, 0.2, 0.05), s * 1.18, 1.22, z), 0xc8ccd2);
+    B.paint.add(xf(quad(1.3, 0.65), s * (W / 2 + 0.016), 1.4, -2.55, 0, s * Math.PI / 2, 0), 0xffffff, uvRect(R_B));
+    B.glass.add(profile([[-3.34, 1.56], [-3.22, 2.46], [-1.82, 2.46], [-1.82, 1.56]], 0.03, 0, 1).translate(s * (W / 2 + 0.016), 0, 0), 0x2b3d52);
+    B.matte.add(xf(box(0.08, 0.06, 0.9), s * 0.95, 0.6, 3.9, 0.35, 0, 0), 0x55585f);       // the ramps' ends
+  }
+  B.paint.add(xf(sbox(2.3, 1.1, 0.12, 0.04), 0, 1.75, -1.32), pal.bed);
+  B.matte.add(xf(cyl(0.16, 0.16, 0.9, 10), 0, 1.45, -1.12, 0, 0, Math.PI / 2), 0x2a2c30);
+  B.chrome.add(xf(cyl(0.025, 0.025, 4.6, 4), 0, 1.36, 1.2, Math.PI / 2, 0, 0), 0x9a9ea6);
+  B.glass.add(beam(0, -3.62, 1.56, -3.45, 2.46, 2.08, 0.04).translate(0, 0, -0.085), 0x2b3d52);
+  B.matte.add(xf(sbox(1.5, 0.62, 0.08, 0.03), 0, 1.06, -3.76), 0x1e2024);
+  for (let i = 0; i < 5; i++) B.chrome.add(xf(box(1.42, 0.03, 0.03), 0, 0.8 + i * 0.12, -3.81), 0xc8ccd2);
+  tag('bumperF', () => B.matte.add(xf(sbox(2.42, 0.3, 0.26, 0.06), 0, 0.5, -3.79), 0x8a8e96));
+  tag('bumperR', () => B.matte.add(xf(sbox(2.3, 0.22, 0.2, 0.05), 0, 0.68, 3.66), 0x3a3c40));
+  I.head = [[-0.92, 0.92], [0.92, 0.92]];
+  for (const h of I.head) tag('head' + sideOf(h[0]), () => { B.head.add(xf(sbox(0.34, 0.22, 0.06, 0.03), h[0], h[1], -3.78)); B.matte.add(xf(sbox(0.4, 0.28, 0.04, 0.02), h[0], h[1], -3.755), 0x2a2c30); });
+  I.tail = [[-1.0, 0.86], [1.0, 0.86]];
+  for (const t of I.tail) tag('tail' + sideOf(t[0]), () => { B.tail.add(xf(sbox(0.2, 0.2, 0.05, 0.02), t[0], t[1], 3.68)); B.rev.add(xf(sbox(0.1, 0.12, 0.04, 0.02), t[0] - Math.sign(t[0]) * 0.18, t[1], 3.68)); });
+  // the amber bar on the cab roof (it flashes like a light bar: js/events.js sets c.lights)
+  tag('lightbar', () => {
+    B.matte.add(xf(sbox(1.5, 0.08, 0.34, 0.03), 0, 2.8, -2.6), 0x2a2c30);
+    B.red.add(xf(sbox(0.66, 0.16, 0.3, 0.05), -0.38, 2.9, -2.6));
+    B.blue.add(xf(sbox(0.66, 0.16, 0.3, 0.05), 0.38, 2.9, -2.6));
+  });
+  B.chrome.add(xf(cyl(0.07, 0.07, 1.7, 8), 1.12, 2.5, -1.42), 0xc8ccd2);
+  for (const s of [-1, 1]) tag(s < 0 ? 'mirrorL' : 'mirrorR', () => {
+    B.matte.add(xf(box(0.36, 0.04, 0.04), s * 1.32, 2.0, -3.1), 0x2a2c30);
+    B.matte.add(xf(sbox(0.08, 0.42, 0.2, 0.03), s * 1.5, 1.95, -3.08), 0x2a2c30);
+  });
+  B.matte.add(xf(box(2.1, 0.04, 0.3), 0, 0.3, -3.55), 0x1a1b1e);
+  plates(B, -3.88, 0.5, 3.74, 0.68);
+  headGlow(B, I.head, -3.8, true);
+  tailGlow(B, I.tail, 3.7);
+  return B;
+}
+
 // an Acorn Transit bus: long, boxy, a band of windows, the route sign, an ad down the side
 function buildBus(pal){
   const B = newB(), I = B.info, W = 2.5, ay = 0.5, ar = 0.6;
@@ -939,7 +1022,8 @@ function template(variant, pi){
   else if (variant === 'police') B = buildSedan(pal, 'police');
   else if (variant === 'sedan' || variant === 'taxi') B = buildSedan(pal, variant);
   else if (variant === 'hatch') B = buildHatch(pal);
-  else if (variant === 'van' || variant === 'icecream') B = buildVan(pal, variant);
+  else if (variant === 'van' || variant === 'icecream' || variant === 'ambulance') B = buildVan(pal, variant);
+  else if (variant === 'tow') B = buildTow(pal);
   else if (variant === 'sports') B = buildSports(pal);
   else if (variant === 'racer') B = buildRacer(pal);
   else if (variant === 'truck') B = buildTruck(pal);
@@ -968,7 +1052,7 @@ function template(variant, pi){
   TPL.set(key, tpl);
   return tpl;
 }
-const HP = { truck: 420, bus: 620, van: 200, pickup: 220, icecream: 220, sports: 150, hatch: 140, sportbike: 90, scooter: 60, chopper: 110, pbike: 120 };
+const HP = { truck: 420, bus: 620, tow: 420, ambulance: 240, van: 200, pickup: 220, icecream: 220, sports: 150, hatch: 140, sportbike: 90, scooter: 60, chopper: 110, pbike: 120 };
 // a hash of a vertex's original position: coincident vertices crumple together (no cracks between faces)
 const vhash = (x, y, z) => { const s = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453; return s - Math.floor(s); };
 
@@ -1017,9 +1101,10 @@ function build(kind, HX){
     for (const [sx, mat] of [[-1, blinkL], [1, blinkR]]) for (const [y, z] of [[hy, bb.min.z + 0.01], [ty, bb.max.z - 0.01]]) { const m = new T.Mesh(lamp, mat); m.position.set(sx * xw, y, z); body.add(m); }
   }
   let red = null, blue = null;
-  if (variant === 'police' || variant === 'pbike') {
-    red = new T.MeshStandardMaterial({ color: new T.Color(0xff2a2a).convertSRGBToLinear(), emissive: new T.Color(0xff1010).convertSRGBToLinear(), emissiveIntensity: 0.1, roughness: 0.3, flatShading: true });
-    blue = new T.MeshStandardMaterial({ color: new T.Color(0x2a5aff).convertSRGBToLinear(), emissive: new T.Color(0x1040ff).convertSRGBToLinear(), emissiveIntensity: 0.1, roughness: 0.3, flatShading: true });
+  if (variant === 'police' || variant === 'pbike' || variant === 'ambulance' || variant === 'tow') {
+    const amb = variant === 'tow';      // (the tow truck's bar is amber both sides)
+    red = new T.MeshStandardMaterial({ color: new T.Color(amb ? 0xffb02a : 0xff2a2a).convertSRGBToLinear(), emissive: new T.Color(amb ? 0xff9a10 : 0xff1010).convertSRGBToLinear(), emissiveIntensity: 0.1, roughness: 0.3, flatShading: true });
+    blue = new T.MeshStandardMaterial({ color: new T.Color(amb ? 0xffb02a : 0x2a5aff).convertSRGBToLinear(), emissive: new T.Color(amb ? 0xff9a10 : 0x1040ff).convertSRGBToLinear(), emissiveIntensity: 0.1, roughness: 0.3, flatShading: true });
     add('red', red, false); add('blue', blue, false);
   }
   let steerM = null;

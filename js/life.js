@@ -250,6 +250,24 @@ function spawn(p, minD, maxD){
   }
   return false;
 }
+// someone getting out of a parked car (js/traffic.js): a walker appears beside it and joins the nearest pavement
+function spawnAt(x, z){
+  const loops = getLoops(); let best = Infinity, bl = null, bk = 0;
+  for (const loop of loops) {
+    const a = loop[0]; if (Math.abs(a.x - x) > 70 || Math.abs(a.z - z) > 70) continue;
+    for (let k = 0; k < loop.length; k++) { const q = loop[k], d = (q.x - x) ** 2 + (q.z - z) ** 2; if (d < best) { best = d; bl = loop; bk = k; } }
+  }
+  if (!bl || best > 30 * 30) return false;
+  const p = peds.find((q) => !q.active); if (!p) return false;
+  assignVariant(p);
+  p.active = true; p.loop = bl; p.dir = Math.random() < 0.5 ? 1 : -1; p.k = bk;
+  p.lane = rnd(-0.9, 0.9); p.pos.set(x, 0, z); p.st = 'walk'; p.stT = 0; p.spd = rnd(1.1, 1.5); p.decT = rnd(3, 8);
+  p.partner = null; p.seat = null; p.door = null; p.knock = 0; p.stare = 0; p.hop = 0; p.hopV = 0;
+  const tgt = bl[bk]; p.yaw = Math.atan2(-(tgt.x - x), -(tgt.z - z));
+  setFade(p, 0.01); p.fadeTo = 1;
+  p.group.rotation.set(0, p.yaw, 0);
+  return true;
+}
 function despawn(p){
   p.active = false; setFade(p, 0); p.group.visible = false;
   if (p.seat) { seatTaken.delete(p.seat); p.seat = null; }
@@ -684,14 +702,17 @@ const HeistLife = {
       spawnT = 0.4;
       let spawned = 0;
       const first = !peds.some(p => p.active);
+      // fewer people out late at night (js/traffic.js's crowd() follows the clock)
+      const want = Math.ceil(peds.length * (HX.TRAFFIC && HX.TRAFFIC.crowd ? HX.TRAFFIC.crowd() : 1));
+      let active = 0; for (const p of peds) if (p.active) active++;
       for (const p of peds) {
         if (p.active) {
           const dl = Math.hypot(p.pos.x - L.x, p.pos.z - L.z);
           if (dl > 95 && p.st !== 'flee') { despawn(p); }
           continue;
         }
-        if (spawned >= (first ? 99 : 2)) continue;
-        if (spawn(p, first ? 8 : 26, first ? 65 : 80)) spawned++;
+        if (spawned >= (first ? 99 : 2) || active >= want) continue;
+        if (spawn(p, first ? 8 : 26, first ? 65 : 80)) { spawned++; active++; }
       }
     }
     // ---- think and move
@@ -731,6 +752,7 @@ const HeistLife = {
     sounds(dt, L);
   },
   // for tests and the console
+  spawnAt(x, z){ try { return spawnAt(x, z); } catch (e) { return false; } },
   get peds(){ return peds; }, get pigeons(){ return pigeons; }
 };
 window.HeistLife = HeistLife;

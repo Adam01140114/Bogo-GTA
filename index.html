@@ -239,6 +239,7 @@ body.driving.passenger #tReload,body.driving.passenger #tSwap{display:block}
 <script src="js/regions.js"></script>
 <script src="js/vehicles.js"></script>
 <script src="js/traffic.js"></script>
+<script src="js/events.js"></script>
 <script src="js/police.js"></script>
 <script src="js/mapui.js"></script>
 <script src="js/race.js"></script>
@@ -1399,8 +1400,9 @@ function carVisual(c, dt){
   for (let k = 0; k < 4; k++) { const w = v.wheels[k]; w.children[0].rotation.x -= c.speed * dt / 0.38; if (k < 2) w.rotation.y = -c.steer * 0.45; }
   c.hitT = Math.max(0, c.hitT - dt);
   if (v.red && !c.wreck) {
-    c.flashT += dt * (c.siren ? 6 : 0);
-    const on = c.siren ? Math.floor(c.flashT) % 2 : -1;
+    const fl = c.siren || c.lights;        // (c.lights: flashing with the siren off - parked at a scene, js/events.js)
+    c.flashT += dt * (fl ? 6 : 0);
+    const on = fl ? Math.floor(c.flashT) % 2 : -1;
     v.red.emissiveIntensity = on === 0 ? 2.5 : 0.1; v.blue.emissiveIntensity = on === 1 ? 2.5 : 0.1;
   }
   // smoke when badly hurt, fire when wrecked
@@ -3135,7 +3137,7 @@ const HX = window.HX = {
   // traffic lights: the city module sets this to (nodeI, nodeJ, axis 'x' or 'z') => true when that way may go
   signal: null
 };
-const MODS = ['HeistArt', 'HeistWorld', 'HeistCity', 'HeistInteriors', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistCinema', 'HeistMap', 'HeistRace', 'HeistAir', 'HeistNature', 'HeistWrap'];
+const MODS = ['HeistArt', 'HeistWorld', 'HeistCity', 'HeistInteriors', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistEvents', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistCinema', 'HeistMap', 'HeistRace', 'HeistAir', 'HeistNature', 'HeistWrap'];
 const mod = (name) => (window[name] && typeof window[name] === 'object') ? window[name] : null;
 // call a module's hook if it has one (a broken module must never stop the game)
 function hook(name, fn, ...args){ const m = mod(name); if (!m || typeof m[fn] !== 'function') return undefined; try { return m[fn](...args); } catch (e) { console.error(name + '.' + fn, e); return undefined; } }
