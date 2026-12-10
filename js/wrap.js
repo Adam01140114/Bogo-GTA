@@ -101,6 +101,7 @@ function shiftThing(o, dx, dz){
   if (o.prev) { o.prev.x += dx; o.prev.z += dz; }
   if (o.rpos) { o.rpos.x += dx; o.rpos.z += dz; }
   if (o.snaps) o.snaps = null;
+  if (o.ai && o.ai.mode === 'cruise') { o.ai.prev = o.ai.next = o.ai.after = null; }      // (a driver finds the road it's on now)
   if (o.ph) { if (o.ph.lx !== undefined) { o.ph.lx += dx; o.ph.lz += dz; } o.ph.nav = null; }
   if (o.v && o.v.group) { o.v.group.position.x += dx; o.v.group.position.z += dz; }
   if (o.m && o.m.group && !o.car) { o.m.group.position.x += dx; o.m.group.position.z += dz; }

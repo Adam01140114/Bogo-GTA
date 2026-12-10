@@ -876,7 +876,10 @@ function populateInner(dt){
   const cars = HX.cars;
   // the core's own traffic: ours to drive now
   for (const c of cars) if (c.ai && c.ai.mode === 'traffic') { c.ai = cruiseAI(c, c.ai.prev, c.ai.next); }
-  for (const c of cars) if (isMine(c)) { try { cruise(c, dt); } catch (e) { console.warn('cruise', e); c.ai.mode = 'idle'; } }
+  // (the drivers in js/traffic.js drive them when it's there; otherwise the plain lane-follower below)
+  const drv = HX.TRAFFIC && HX.TRAFFIC.drive ? HX.TRAFFIC.drive : cruise;
+  for (const c of cars) if (isMine(c)) { try { drv(c, dt); } catch (e) { console.warn('cruise', e); c.ai.mode = 'idle'; } }
+  if (HX.VEH.noSpawn) return;                    // (tests stage their own traffic)
   POP.t -= dt;
   if (POP.t > 0) return;
   POP.t = 0.4;
@@ -1680,6 +1683,8 @@ function init(hx){
   VEH.drive = drive; VEH.collide = collide; VEH.bodyVsCars = bodyVsCars; VEH.populate = populate;
   VEH.steer = steer; VEH.follow = follow; VEH.stats = statsFor; VEH.honk = honk; VEH.phys = phys; VEH.sound = true;
   VEH.hasRider = (c) => RIDERS.has(c);
+  VEH.seenAt = (x, z) => losV1 ? seen(x, z) : true;        // can a camera see this spot? (true when unsure)
+  VEH.cruise = (c, dt) => cruise(c, dt);
   VEH.vel = (c) => { const P = phys(c); return { x: P.vx, z: P.vz, w: P.w }; };
   VEH.push = (c, ix, iz) => { if (c.remote) return; const P = phys(c); P.vx += ix / P.S.m; P.vz += iz / P.S.m; };
   // the people pushers other modules reach through HX use ours too

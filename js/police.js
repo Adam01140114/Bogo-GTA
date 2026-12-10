@@ -522,6 +522,9 @@ function driveUnit(c, dt){
   c.siren = st > 0 && !calm;
   switch (ai.mode) {
     case 'patrol': {
+      // off duty: a calm driver who keeps to the lanes and the rules like everyone else (js/traffic.js); the
+      // police tactics below take over the moment there's someone to chase
+      if (HX.TRAFFIC && HX.TRAFFIC.drive) { c.__temper = 'calm'; HX.TRAFFIC.drive(c, dt); return; }
       if (!ai.goal || hyp(ai.goal.x - c.pos.x, ai.goal.z - c.pos.z) < 15 || ai.t > 45) {
         const N = HX.roads.nodes, f = S.focus;
         const near = N.filter(n => n.links.length && hyp(n.x - f.x, n.z - f.z) < 260);
