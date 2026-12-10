@@ -52,7 +52,7 @@ The tests in `tools/` start their own server on a free port (see §7).
 
 - **`index.html` is the core** (~3,000 lines, one IIFE): rules, mission, netcode, input, HUD, camera, plain default visuals.
 - **Modules in `js/*.js`**, loaded with `<script src>` before the core runs. Each defines a global `window.HeistXxx = { init(HX), ready(HX), frame(HX, dt), … }`.
-  The core's list (in index.html): `MODS = ['HeistArt','HeistWorld','HeistCity','HeistInteriors','HeistCars','HeistVehicles','HeistChars','HeistLife','HeistPolice','HeistCinema']`.
+  The core's list (in index.html): `MODS = ['HeistArt','HeistWorld','HeistCity','HeistInteriors','HeistCars','HeistVehicles','HeistChars','HeistLife','HeistPolice','HeistCinema','HeistMap','HeistRace','HeistAir']`.
   Two more files are loaded but aren't in MODS: `js/worldlook.js` (`window.HeistWorldLook = { build, frame }`) and
   `js/regions.js` (`window.HeistWorldRegions = { build, frame }`); HeistWorld calls them from its `ready`/`frame`.
   Start-up order: every module's `init(HX)` → the core builds the city (`buildCity`, delegating to HeistCity / HeistInteriors) → `addCeilings()` →
@@ -96,6 +96,9 @@ The tests in `tools/` start their own server on a free port (see §7).
 | `js/vehicles.js`, `js/cars.js` | physics, collisions, props, bikes, traffic, vehicle models |
 | `js/police.js` | wanted level, search area, helicopter, police AI |
 | `js/interiors.js`, `js/characters.js`, `js/cinema.js`, `js/art.js`, `js/life.js` | house/bank, characters, cutscenes/music, sky/lighting, pedestrians |
+| `js/mapui.js` | the pause-menu map (M), pins, the blue route on the minimap (`HX.map`) |
+| `js/race.js` | Acorn Speedway: its look, AI racers, the race and lap timer (`HX.race`) |
+| `js/aircraft.js` | Acorn Airport: its look, plane and helicopter models and flight (`HX.AIR`; vehicles.js hands `c.air` cars to it) |
 
 ---
 
@@ -137,28 +140,40 @@ Everything below is committed on `main` and checked with the headless tests in `
 
 ## 5. Known issues and what's left
 
-- **The getaway is hard, on purpose, and swings.** From the full mission the test autopilot loses the cops on its
-  first try about half the time; "Retry from the getaway" (checkpoint B) usually does it in under a minute. What
-  goes wrong for it: police answering the alarm park round the getaway car in the bank's car park; running over an
-  officer who got out is a 'killcop' (4 stars); getting boxed in at 4 stars is usually the end. A human who steers
-  round officers, steals another car or uses the tunnel does better than the autopilot. The knobs are at the top of
-  js/police.js (`R_STARS`, `ESC_T`, `HEAT`, `WANT`, `HELI_VIS`, `CAR_VIS`) and in `tune()`, `assignRoles()`,
-  `pursue()` (PIT gap, stop-before-unload 2.2 s). Ideas: responding units park in the street, not the lot; fewer
-  cars at 4 stars.
-- Phones ('low'): 255k-345k triangles and 150-220 draw calls round the world; the world could thin out further on
-  'low' (fewer houses, trees, containers; no sidewalks).
+- **The getaway is hard, on purpose.** Police answering the alarm used to drive into the bank's forecourt and park
+  round the getaway car; now, while the crew is indoors, each car pulls up at the kerb of the nearest street, 12-22 m up
+  or down it, and the officers get out there (`pursue()`, `ai.curb`). From the full mission the test autopilot still
+  often needs "Retry from the getaway" (it then gets away in 20-90 s): officers standing in the street get run over
+  ('killcop', 4 stars) and parked police cars get rammed. The autopilot now swerves round cars and people; a player
+  does better still. The knobs are at the top of js/police.js (`R_STARS`, `ESC_T`, `HEAT`, `WANT`, `HELI_VIS`,
+  `CAR_VIS`) and in `tune()`, `assignRoles()`, `pursue()` (PIT gap, stop-before-unload 2.2 s). Watch real players first.
+- Phones ('low'): 255k-345k triangles and 150-220 draw calls round the world before the K.deco thinning (every other
+  forest tree, shrub, sheep, umbrella and palm skipped on 'low'; no kerb faces; half the railing posts). Rule: the quality
+  may never change the random draws or the colliders (online, a phone and a computer must build the same world).
 - The z-probe still finds 3 stray hits on the bank's back wall at 2.7 m and a pair of identical little boxes in the
   guards' models (characters); not visible in play.
-- Not checked by ear: engine, tyre and crash sounds (the tests run muted).
+- Sounds are measured, not listened to: tools/sounds.test.js taps the mix with an analyser (engine, crash, gunshot,
+  sirens, cutscene music must all register); how they sound is for a person to judge.
 - The world is flat for driving (2D physics): hills are scenery inside blocked areas; the bridges are level.
 - Traffic lights exist only in the town; world junctions are flat pads.
+- Aircraft fly over a flat world: buildings are rays against the colliders, hills are height limits per blocked
+  area (js/aircraft.js `fly()`). Phones (touch) have no climb control yet, so they can't take off in a plane.
+- Busted (js/police.js `bustTick`, `BUST_T` 2.4 s): on foot a cop within 2.2 m while you're slow and not shooting;
+  in a car, boxed in and stopped 1.5 s with a cop within 3.6 m. The AI partner is never arrested.
+- Solo is truly solo (one player); the AI partner only fills an empty second seat in two-player modes.
 
 ## 6. Next, in order
 
-1. Getaway balance with real players (above): watch a few runs, then tune.
-2. Mission 2 (the end screen promises it).
-3. 'Low' quality thinning for phones; a performance pass on older laptops (SwiftShader numbers).
-4. More life in the big world: pedestrians in Oakridge and the plaza, boats on the river, a train on the viaduct.
+The owner's list from December 9 (in this order):
+1. Make the world alive: wind-blown grass near the camera, waves and shore foam, gentle terrain away from the roads,
+   rocks, flowers, fences, power lines; boats, a train on the viaduct, birds, pedestrians out of town.
+2. A quality system: a QUALITY.md standard (distance fades for lights and effects, LOD, day and night screenshot
+   review, budgets), a perf test that fails over budget, and a runtime governor (pixel ratio and shadows by fps).
+3. The "diorama" look (the owner's Blender reference): bevelled kit shapes, baked vertex AO, bloom, softer shadows,
+   a warm grade; lighter on phones. Prototype one street first.
+4. A bigger world that wraps round (drive off one edge, come back on the other) with seamless edges, larger and more
+   varied as new places are added.
+5. Then: getaway balance with real players, Mission 2 (the end screen promises it).
 
 ## 7. Testing
 
@@ -173,11 +188,20 @@ Everything below is committed on `main` and checked with the headless tests in `
   - `node tools/vehicles.test.js`, `node tools/police.test.js`, `node tools/polish.test.js`,
     `node tools/online-test.js`, `node tools/split.test.js`: feature checks, print ok/FAIL, exit 1 on a failure.
   - `node tools/look.test.js [place…]` (`NIGHT=1`): screenshots round the world; `node tools/perf.test.js`.
+  - `node tools/sounds.test.js`: is each sound actually heard (mix loudness while driving, crashing, shooting…).
+  - `node tools/features.test.js` (minimap, R3, Q, crosshair, windshield, riders, solo, map pins), `node tools/race.test.js`,
+    `node tools/air.test.js` (take off, turn, crash; helicopter up, forward, land).
+  - `sh tools/all.sh`: every feature test, then online and the mission, one Chrome at a time (logs in tools/.out/all-*.log).
   - `node tools/stuck-car.test.js`, `node tools/colmap.js x0 x1 z0 z1 [step]` (collider map), `tools/zprobe.js`.
 - `tools/autopilot.js` is injected into every test page: a fake standard gamepad (`window.__AP`) with `walkTo`,
   `walkPath`, `driveTo` (road graph, keeps right, logs stalls), `escape` (heads out of the search circle) and `act`.
   It drives the game through the same input path as a player.
 - Run one test at a time (each opens a GPU Chrome).
+- The owner's Mac also serves the game at https://platnms-mac-mini.tail7f705f.ts.net/bogo-gta/ (Tailscale Funnel path →
+  launchd `com.bogogta.server` on 127.0.0.1:7070, logs in ~/Library/Logs/BogoGTA/). It runs a separate checkout pinned
+  to what's pushed (`~/Documents/Bogo-GTA-live`, a detached git worktree): after a push, `git -C ~/Documents/Bogo-GTA-live
+  checkout --detach origin/main` (after a fetch) and `launchctl kickstart -k gui/$UID/com.bogogta.server`. The page
+  finds socket.io relative to itself, so online play works under the path.
 
 ## 8. Rules of the road
 

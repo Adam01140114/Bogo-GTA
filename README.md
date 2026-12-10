@@ -27,8 +27,11 @@ them), or gets back up after 30 seconds.
 
 ## Modes
 
-- **Solo:** you and an AI partner. It follows you, shoots back, gets in the car with you (and drives
-  if you take the passenger seat), helps crack the vault and picks you up when you're down.
+- **Solo:** just you, no partner. You crack the vault, drive and fight alone (the cutscenes turn into your own
+  monologue).
+- **Two players** (online or split screen) can each be played by an AI partner when the second seat is empty: it
+  follows you, shoots back, gets in the car with you (and drives if you take the passenger seat), helps crack the
+  vault and picks you up when you're down.
 - **Duo online:** one player makes a room and gets a 4-letter code (and a link); the other joins with
   it, on a computer or a phone. The room's maker runs the world (cops, traffic, the mission); each of
   you sees your own view.
@@ -49,6 +52,14 @@ Acornville sits in the middle of a 2 km world, ringed by the Acorn Ring parkway:
   runs beside it.
 - Across the river, **Port Pinecone** (cranes, container stacks, a cargo ship, the fish market), the
   Harbourside yards and **Acorn Beach** with its pier and lighthouse.
+- **Acorn Speedway** on the far shore (off Speedway Way): a 1.4 km circuit with kerbs, tyre walls, grandstands, a
+  pit lane and race cars parked in it. Steal one, stop on the starting grid, and a 3-lap race against five AI
+  racers counts down. Outside a race the gantry times your laps.
+- **Acorn Airport** in the southern hills (Airport Road, off Old Mill Road): a runway, the terminal, two hangars
+  and the control tower, with planes and helicopters parked on the apron.
+
+**The map:** pause and press **Map** (or press M) for the whole world: drag to explore, zoom, and click a place
+to pin it. The minimap then draws a blue route there, like a sat-nav, and re-routes if you leave it.
 
 ## Vehicles
 
@@ -60,6 +71,13 @@ Acornville sits in the middle of a 2 km world, ringed by the Acorn Ring parkway:
   swings the tail out. Cars shove and spin each other in crashes (heavier ones win), and stop signs, lamps,
   hydrants, bins, benches and fences break.
 - Drive into the river or the sea and the car sinks.
+- **Shoot the windshield** and you crack it; the driver is hit and the car coasts to a stop. Traffic motorcycles
+  carry riders.
+- **Planes:** W / S (RT / LT) throttle up and down, A / D (stick) bank and turn, Space (stick up) climb, Shift or Q
+  (stick down) dive. Throttle up on the runway and pull up past ~95 km/h; throttle right back to sink gently
+  for a landing. Stall it, clip a wing or fly into a building and it's wrecked.
+- **Helicopters:** wait for the rotor to spin up, then Space to climb and Shift or Q to descend (RT / LT on a
+  controller), W / S to fly forward and back, A / D to turn.
 
 ## Wanted level
 
@@ -75,6 +93,8 @@ Acornville sits in the middle of a 2 km world, ringed by the Acorn Ring parkway:
 - **The helicopter** (3 stars and up) sees a wide area from above, but not into the tunnel, under the canopies
   and the parking deck, or indoors. A car flat out on a highway can leave it behind.
 - **Swap cars** where nobody can see you and they keep looking for the old one.
+- **Busted:** a cop next to you while you stand still (or in a car that's boxed in and stopped) fills a red bar.
+  Fill it and you're arrested; keep moving and it drains.
 
 ## How the game runs
 
@@ -117,13 +137,15 @@ modules in `js/` that plug into it through the `HX` object; each one is optional
 | Action | Keyboard and mouse | Controller | Phone |
 |---|---|---|---|
 | Move | WASD | Left stick | Left stick |
+| Run | Shift or Q (hold) | Left stick click or B | Push the stick all the way |
 | Aim / shoot | Mouse / click | Right stick / RT | Drag on the right / FIRE |
-| Act (car, rob, crack, stash, pick up) | E | Y | ACT |
+| Act (car, rob, crack, stash, pick up) | E | Y or right stick click | ACT |
 | Jump | Space | A | JUMP |
 | Reload | R (guns also reload by themselves on the move) | X | RELOAD |
-| Swap gun | Right click, Q or wheel | LB / RB | SWAP |
+| Swap gun | Right click or wheel | LB / RB | SWAP |
 | Drive | W / S gas and brake, A / D steer, Space handbrake | RT gas, LT brake, left stick, A handbrake | Left stick |
 | Pause | Esc | Start | II |
+| Map | M (or Map in the pause menu) | Start, then Map | II, then Map |
 
 ## Running it
 
