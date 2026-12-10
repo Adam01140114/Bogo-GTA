@@ -579,6 +579,28 @@ function pursue(c, dt){
   // (only when nobody can see the crew: a straight chase is won by driving well)
   c.maxSpdMul = 1.0 + 0.01 * st + (!S.seen && hyp(T.pos.x - c.pos.x, T.pos.z - c.pos.z) > 140 ? 0.1 : 0);
   if (!T.car) {
+    // indoors (the bank, the house): they don't drive into the car park or onto the pavement; they pull up at the
+    // kerb of the nearest street, each a little up or down it (not across the car park's way out), and get out there
+    if (indoors(T.pos) && HX.roads.nearestRoad) {
+      if (!ai.curb || G.missionT - (ai.curbAt || -9) > 2) {
+        ai.curbAt = G.missionT;
+        if (ai.curbOff === undefined) ai.curbOff = (c.id % 2 ? 1 : -1) * rand(12, 22);
+        const r = HX.roads.nearestRoad(T.pos.x, T.pos.z);
+        if (r && r.e) {
+          const e = r.e, len = hyp(e.b.x - e.a.x, e.b.z - e.a.z) || 1, ux = (e.b.x - e.a.x) / len, uz = (e.b.z - e.a.z) / len;
+          const nx = -uz, nz = ux, side = (T.pos.x - r.x) * nx + (T.pos.z - r.z) * nz >= 0 ? 1 : -1, off = (e.half || 7) - 2.2;
+          ai.curb = { x: r.x + nx * side * off + ux * ai.curbOff, z: r.z + nz * side * off + uz * ai.curbOff };
+        }
+      }
+      const cb = ai.curb;
+      if (cb) {
+        const dc = hyp(cb.x - c.pos.x, cb.z - c.pos.z);
+        if (dc < 6 && c.crew > 0) { drive(c, BRAKE, dt); if (Math.abs(c.speed) < 3) unload(c); return; }
+        drive(c, unstick(c, followTo(c, cb.x, cb.z, dc < 30 ? 11 : 30, dt), dt), dt);
+        return;
+      }
+    }
+    ai.curb = null;
     // on foot: drive up, stop, get out shooting
     const d = hyp(T.pos.x - c.pos.x, T.pos.z - c.pos.z);
     if (d < 17 && c.crew > 0) { drive(c, BRAKE, dt); if (Math.abs(c.speed) < 3) unload(c); return; }
@@ -870,7 +892,7 @@ function buildHeliKit(){
   const mats = { navy, white, dark, glass, blade,
     disc: new T.MeshBasicMaterial({ color: 0x1d1f24, transparent: true, opacity: 0.16, depthWrite: false, side: T.DoubleSide }),
     word: new T.MeshStandardMaterial({ map: tex, roughness: 0.6, flatShading: true }),
-    beam: new T.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.1, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide, fog: false }),
+    beam: new T.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.1, depthWrite: false, blending: T.AdditiveBlending, side: T.FrontSide, fog: true, alphaMap: beamFade() }),
     pool: null };
   // the searchlight's pool on the ground: a soft radial sprite-ish decal
   const pc = document.createElement('canvas'); pc.width = pc.height = 128; const px = pc.getContext('2d');
@@ -899,6 +921,13 @@ function makeHeli(x, y, z){
   const beam = new T.Mesh(K.beamGeo, K.mats.beam); beam.visible = false; beam.frustumCulled = false; HX.scene.add(beam);
   const pool = new T.Mesh(K.poolGeo, K.mats.pool); pool.visible = false; HX.scene.add(pool);
   return { g, tilt, rotor, trotor, red, blue, strobe, beam, pool, rot: 0 };
+}
+// the searchlight's falloff along the beam (the cone's v runs base 0 -> tip 1: bright at the lamp, faint on the ground)
+function beamFade(){
+  const c = document.createElement('canvas'); c.width = 4; c.height = 64; const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 64, 0, 0); g.addColorStop(0, 'rgb(40,40,40)'); g.addColorStop(0.6, 'rgb(150,150,150)'); g.addColorStop(1, 'rgb(255,255,255)');
+  x.fillStyle = g; x.fillRect(0, 0, 4, 64);
+  return new THREE.CanvasTexture(c);
 }
 function spawnHeli(){
   const G = HX.G, C = S.circle || S.focus, a = rand(0, TAU);
@@ -1068,15 +1097,17 @@ function heliVisual(dt){
   V.red.color.setHex(ph ? 0xff2a2a : 0x3a0a0a); V.blue.color.setHex(ph ? 0x0a1440 : 0x2a5aff);
   V.strobe.color.setHex(Math.floor(t * 1.5 * 4) % 4 === 0 ? 0xffffff : 0x303030);
   // the searchlight at night: a faint cone and a pool of light on the ground (no real light)
-  const night = clamp(+HX.night || 0, 0, 1), lit = night > 0.25 && h.state !== 'down';
+  // (it fades with the camera's distance like a real beam in haze: gone past ~220 m, full under 70 m)
+  const night = clamp(+HX.night || 0, 0, 1), camD = nearestViewD(h.pos), far = clamp(1 - (camD - 70) / 150, 0, 1);
+  const lit = night > 0.25 && h.state !== 'down' && far > 0.01;
   V.beam.visible = V.pool.visible = lit;
   if (lit) {
     vA.set(h.pos.x - Math.sin(h.yaw) * 1.5, h.pos.y - 1.3, h.pos.z - Math.cos(h.yaw) * 1.5);
     const len = hyp(h.aim.x - vA.x, -vA.y, h.aim.z - vA.z);
-    V.beam.position.copy(vA); V.beam.lookAt(h.aim.x, 0, h.aim.z); V.beam.scale.set(4.2, 4.2, len);
-    heliKit.mats.beam.opacity = 0.05 + 0.07 * night;
+    V.beam.position.copy(vA); V.beam.lookAt(h.aim.x, 0, h.aim.z); V.beam.scale.set(3.6, 3.6, len);
+    heliKit.mats.beam.opacity = (0.025 + 0.045 * night) * far * far;
     V.pool.position.set(h.aim.x, 0.09, h.aim.z); V.pool.scale.setScalar(5.5);
-    heliKit.mats.pool.opacity = 0.35 + 0.45 * night;
+    heliKit.mats.pool.opacity = (0.3 + 0.35 * night) * far;
   }
   // rotor wash: dust kicked up when it's low and near
   const nearV = nearestViewD(h.pos);
@@ -1161,7 +1192,36 @@ function tick(dt){
   S.roleT -= dt; if (S.roleT <= 0) { S.roleT = 0.5; assignRoles(); }
   for (const c of HX.cars.slice()) if (polCar(c)) driveUnit(c, dt);
   spinTick(dt);
+  bustTick(dt);
   S.cleanT -= dt; if (S.cleanT <= 0) { S.cleanT = 1; cleanup(); }
+}
+
+// ---------------------------------------------------------------- busted (GTA): a cop gets hold of you
+// On foot: a cop within 2.2 m while you stand, walk slowly and don't shoot. In a car: stopped for 1.5 s with an
+// officer at the door. The bar fills over BUST_T; run, drive off or shoot and it drains. Players only (not the AI partner).
+const BUST_T = 2.4;
+function bustTick(dt){
+  const G = HX.G;
+  const off = !(G.stars > 0) || G.phase !== 'play' || (HX.cine && HX.cine.lockInput);
+  for (const p of G.players) {
+    if (off || p.bot || p.down) { p._bust = 0; continue; }
+    let grab = false;
+    if (p.car) {
+      const c = p.car;
+      c._stopT = Math.abs(c.speed) < 0.8 ? (c._stopT || 0) + dt / Math.max(1, c.seats.filter((q) => q !== null && q !== undefined).length) : 0;
+      if (c._stopT > 1.5) for (const n of HX.npcs) if (!n.dead && n.type === 'cop' && hyp(n.pos.x - c.pos.x, n.pos.z - c.pos.z) < 3.6) { grab = true; break; }
+    } else {
+      const sp = hyp(p.vel.x, p.vel.z), shooting = (p.shots || 0) !== (p._bustShots || 0);
+      p._bustShots = p.shots || 0;
+      if (sp < 3.2 && !shooting) for (const n of HX.npcs) if (!n.dead && n.type === 'cop' && hyp(n.pos.x - p.pos.x, n.pos.z - p.pos.z) < 2.2) { grab = true; break; }
+    }
+    p._bust = grab ? (p._bust || 0) + dt : Math.max(0, (p._bust || 0) - dt * 1.5);
+    if (p._bust >= BUST_T) {
+      p._bust = 0; S.stats.busted = (S.stats.busted || 0) + 1; log('busted', { p: p.idx });
+      if (typeof HX.fail === 'function') HX.fail('busted');
+      return;
+    }
+  }
 }
 
 // ---------------------------------------------------------------- the radar
@@ -1226,6 +1286,8 @@ function minimap(HX_, x, toPx, p, R){
 function hud(HX_, p){
   const G = HX.G;
   if (!(G.stars > 0)) return { seen: false, text: '' };
+  const bust = clamp((p._bust || 0) / BUST_T, 0, 1);
+  if (bust > 0) return { seen: true, text: 'Hands up! Get away!', bust };
   const seen = !!S.seen;
   if (seen) return { seen: true, text: S.seenBy === 'heli' ? 'The chopper has eyes on you!' : S.seenBy === 'radio' ? 'Dispatch is tracking you!' : 'They can see you!' };
   const C = S.circle; if (!C) return { seen: false, text: 'Stay out of sight' };
@@ -1245,6 +1307,7 @@ function netWrite(HX_, x){
     h: h ? [r1(h.pos.x), r1(h.pos.y), r1(h.pos.z), Math.round(h.yaw * 100) / 100, r1(h.aim.x), r1(h.aim.z), h.state === 'fly' ? 0 : h.state === 'leave' ? 1 : 2, Math.round(h.hp), r1(h.vel.x), r1(h.vel.z), r1(h.roofY || 0)] : 0,
     b: S.blocks.map(b => [b.id, r1(b.x), r1(b.z), Math.round(b.ux * 1000) / 1000, Math.round(b.uz * 1000) / 1000, r1(b.half), b.strip ? 1 : 0]),
     k: HX.cars.filter(c => c.popped).map(c => c.id),
+    bu: G.players.map((p) => Math.round((p._bust || 0) * 100) / 100),
     pa: HX.cars.filter(c => c.kind === 'patrol').map(c => c.id)
   };
 }
@@ -1253,6 +1316,7 @@ function netRead(HX_, x){
   const G = HX.G;
   S.circle = w.c ? { x: +w.c[0], z: +w.c[1], r: +w.c[2] } : null;
   S.seen = !!w.s; S.seenBy = w.s === 2 ? 'heli' : w.s ? 'car' : '';
+  if (Array.isArray(w.bu)) G.players.forEach((p, i) => { p._bust = +w.bu[i] || 0; });
   if (Array.isArray(w.e)) { S.escT = +w.e[0] || 0; S.escNeed = +w.e[1] || 0; }
   S.disguise = !!w.d;
   // the helicopter
