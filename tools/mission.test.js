@@ -21,6 +21,8 @@ const BANK = { lot: [70.5, -32], door: [77, -32], teller: [89.3, -34], vault: [9
   const until = async (fn, ms, what) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await ev(fn)) return true; await H.sleep(250); } await fail('timed out waiting for ' + what); };
   try {
     console.log('after intro:', await H.solo(page));
+    // (midday: this tests the mission, not the evening rush's traffic; js/traffic.js density follows the clock)
+    await page.evaluate(() => { if (window.HX.setTimeOfDay) window.HX.setTimeOfDay(12.5, Infinity); });
     await H.sleep(800);
     await H.shot(page, 'mission-01-home');
     console.log('perf at home', JSON.stringify(await H.perf(page)), 'fps', await H.fps(page));

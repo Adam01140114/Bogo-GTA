@@ -99,7 +99,8 @@ The tests in `tools/` start their own server on a free port (see §7).
 | `js/mapui.js` | the pause-menu map (M), pins, the blue route on the minimap (`HX.map`) |
 | `js/race.js` | Acorn Speedway: its look, AI racers, the race and lap timer (`HX.race`) |
 | `js/aircraft.js` | Acorn Airport: its look, plane and helicopter models and flight (`HX.AIR`; vehicles.js hands `c.air` cars to it) |
-| `js/traffic.js` | the traffic drivers: perception, tempers, passing, give-way, sirens, deadlocks (`HX.TRAFFIC`; vehicles.js hands each cruising car to it) |
+| `js/traffic.js` | the traffic drivers: perception, tempers, passing, give-way, sirens, deadlocks, trips and parking, the clock (`HX.TRAFFIC`; vehicles.js hands each cruising car to it) |
+| `js/events.js` | things happening on the roads: breakdowns, roadworks, crashes, deliveries, police stops, emergency runs; their people; the bus stops (`HX.EVENTS`) |
 | `js/nature.js` | grass, flowers, birds round each view; the water's ripples, swell and foam (`HeistNature.stats`) |
 | `js/wrap.js` | the wrap-around world: ghosts of the edge scenery and colliders, crossings, the radar past the edge (`HX.wrap`) |
 
@@ -185,11 +186,68 @@ Everything below is committed on `main` and checked with the headless tests in `
   by the bridge) or bump while pulling out from very close behind; tools/traffic.test.js runs 7 staged scenes
   and a 90 s soak (run it three times when changing the drivers: it's a little random by design).
   Each driver's turn signals (c.blink -1/+1, c.hazard) show on the cars (js/cars.js amber corner lamps).
+- Trips (js/traffic.js): a driver can have `ai.goal` ({node} to cross town, or {a, b, s, lat, stop, cb} to stop at a
+  point beside the road) and `ai.route` (nodes, from `routeFrom`, an A* over the road graph). geo() takes the next
+  road from the route; off it (a detour, a turn round) it plans again. New traffic gets a trip by the hour (`trip`):
+  through town (a flow, not random turns), to a free kerb space (`parkTrip`: it becomes an ordinary parked car and a
+  pedestrian appears beside it, HeistLife.spawnAt), or a bus round the stops (`busTrip`). `pullOuts` sends a parked
+  car off now and then. States added: arrive, hold (stopped on purpose), pullout (indicating, waiting for a gap),
+  works. Orders for events: `sendTo`, `pullOver`, `release`, `holdFor`. The clock: `density`, `model`, `parkFill`,
+  `crowd` (vehicles.js and life.js ask). Roads in town are 60 m blocks between signal crossings; country roads are
+  runs of short (<20 m) segments: anything that needs length (roadworks, bus stops) works on a run (events.js
+  `chainOf`/`stretch`/`along`/`project`).
+- Events (js/events.js, host only; guests get the looks and people over netWrite `ev`, car flags `cf`): a scheduler
+  every 6-10 s starts one (weighted by the hour, at most 3, 75 m clear of the bank and home), on a road 110-280 m
+  away and out of sight. Each is a little state machine (`tickBreakdown` etc.). The roadworks register a closure on
+  `HX.TRAFFIC.works` (`mode` 'lights' with `green` A/B and all-red until the stretch clears, or 'narrow' with a
+  give-way); crashes and stops add a `scene` (traffic slows to look, no parking). Event cars have `c.evt` (vehicles.js
+  leaves them alone); service vehicles: 'traffic:ambulance:0', 'traffic:tow:0', and 'police' models with kind
+  'service' (so neither the core nor police.js drives them). A towed car has `c.carried = truck` (vehicles.js skips
+  it; carryTick seats it on the bed each frame). `c.lights` flashes a light bar without the siren. Console:
+  `HX.EVENTS.start('crash', { force: true })`, `.list`, `.log`, `.auto = false`. Known: help (the crash's police, the tow
+  truck) comes from 150-300 m away through ordinary traffic and now and then gets stuck in a jam on the way (a queue
+  behind a broken-down car on a busy two-lane road); then the event ends on its own (the crash clears up at 110 s,
+  the car "gets going again" at 150 s). Deliveries and breakdowns wait until the car reaches a stretch with room.
+  Roadworks drivers check the stretch themselves before going on green (`stretchBusy`), so a slip in the lights
+  can't put two cars head-on. Offsets (going round, pulling in) carry round bends; overtakes still steer along the
+  straight line of their piece of road (changing that broke the passing scenes in tools/traffic.test.js).
 - Three.js r128 traps met here: a Lambert material gets no `cameraPosition` (use the view matrix); `smoothstep` needs
   edge0 < edge1; `InstancedMesh.setColorAt` sizes its buffer by the current `count` (make `instanceColor` yourself
   before setting count to 0); a two-sided Lambert lights back faces from below (nature.js swaps in the front light).
 
 ## 6. Next, in order
+
+**December 10: the game changes direction.** The owner: forget the bank heist altogether; make it a Smashy Road-style
+game: escape the cops for as long as possible as things get crazier and crazier, on a procedurally generated map,
+extremely fun and exciting, and feeling like driving round a real world. Reference: the owner's own Smashy Road game,
+github.com/Adam01140114/smashyroad ("Getaway Blocks": endless chunked noise world of 6 m tiles, ten wanted levels by
+score from police to SWAT, special forces, army and tanks, an attack helicopter, bombers and finally aliens;
+roadblocks, mines, power-ups, cash, ~80 unlockable vehicles; a run ends arrested, out of hearts, or idle too long).
+Proposed plan (owner to confirm the world type):
+1. The run: menu -> pick a car -> straight into a chase. Survival time x wanted-level multiplier plus smash, near-miss,
+   airtime and drift points; wanted level rises with score; busted / wrecked / idle ends the run; instant restart; best
+   scores saved. Remove the heist: the bank, the house, the intro cutscene, the mission steps and checkpoints.
+2. A new world every run from a seed: districts (downtown grid, mid-town, suburbs, industrial and docks, farms,
+   forest, coast), a road network (city grids, winding suburban streets, country roads, a highway ring and arterials),
+   a river with bridges, a lake, the sea; built with the existing kit (js/city.js, js/worldlook.js) and wrapped at the
+   edges (js/wrap.js), so the drive never ends while traffic, police, events, the minimap and the map keep one road graph.
+   (Alternative: endless streaming chunks like Getaway Blocks: no edge at all, but the road graph has to grow and shrink
+   under the drivers.)
+3. Escalation in this game's style: patrols, then more units and the helicopter, roadblocks and spikes, SWAT, agents,
+   the army with landmines, tanks, an attack helicopter, airstrikes, and a final chaos level.
+4. Pickups and juice: nitro, repair, shield, cash on the road, ramps; slow motion and shake on big crashes; combo text.
+5. Progression: cash -> a garage of unlockable vehicles (every model in js/cars.js, more to come).
+
+The owner's "Major Priority: Driving Experience, Intelligent Traffic, and Open-World Exploration" brief (December 10,
+20 sections). Done: traffic that never freezes behind a stopped car (real drivers, js/traffic.js), turn signals,
+world events, purposeful traffic (routes, parking, pull-outs, buses) and traffic by the hour (js/events.js). Left,
+each its own stage (the owner picks the order):
+- Driving feel per vehicle class, a smoother chase camera with look-ahead and camera modes, vehicle categories with
+  fictional makers and badges.
+- Audio: engine character per class, an in-game radio with stations, separate volume controls.
+- Roads: roundabouts, highway ramps and interchanges, elevation (the driving physics is flat 2D today).
+- Districts with their own look and traffic; exploration rewards (hidden spots, jumps, collectibles); garages,
+  owning and customising cars.
 
 The owner's list from December 9 (in this order):
 1. More life (grass, flowers, waves, foam and birds are in, js/nature.js): gentle terrain away from the roads, rocks,
@@ -216,6 +274,9 @@ The owner's list from December 9 (in this order):
     `node tools/online-test.js`, `node tools/split.test.js`: feature checks, print ok/FAIL, exit 1 on a failure.
   - `node tools/look.test.js [place…]` (`NIGHT=1`): screenshots round the world; `node tools/perf.test.js`.
   - `node tools/sounds.test.js`: is each sound actually heard (mix loudness while driving, crashing, shooting…).
+  - `node tools/events.test.js`: the clock (density, mix, parking, people), every event's whole story in ordinary
+    traffic, roadworks staged in town and the country (everyone through, no crashes, the lights take turns), a bus at
+    its stop, trips, parking and pull-outs (about 9 min; screenshots tools/.out/events-*.png).
   - `node tools/features.test.js` (minimap, R3, Q, crosshair, windshield, riders, solo, map pins), `node tools/race.test.js`,
     `node tools/air.test.js` (take off, turn, crash; helicopter up, forward, land).
   - `sh tools/all.sh`: every feature test, then online and the mission, one Chrome at a time (logs in tools/.out/all-*.log).

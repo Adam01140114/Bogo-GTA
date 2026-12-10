@@ -45,6 +45,7 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
   const logTail = async (name, ok) => { if (!ok) console.log('    log (' + name + '):', JSON.stringify(await ev(() => window.HX.TRAFFIC.log.slice(-10)))); };
   try {
     await H.solo(page);
+    await page.evaluate(() => { if (window.HX.EVENTS) window.HX.EVENTS.auto = false; });   // (the events have their own test)
     check('the drivers are in charge of traffic', await ev(() => !!(window.HX.TRAFFIC && window.HX.TRAFFIC.drive)));
 
     // 1. a car parked in the eastbound lane; three cars come up behind it: they wait, then go round when it's clear
@@ -111,7 +112,7 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
     let worstStill = 0, who = null, samples = 0, moving = 0;
     for (let i = 0; i < 90; i++) {
       await H.sleep(1000);
-      const r = await ev(() => { const HX = window.HX; let w = 0, id = null, n = 0, mv = 0; for (const c of HX.cars) { if (!(c.ai && c.ai.drv)) continue; n++; if (Math.abs(c.speed) > 1) mv++; const d = c.ai.drv; if (d.st !== 'stopline' && d.still > w) { w = d.still; id = [c.id, d.st, d.name, Math.round(c.pos.x), Math.round(c.pos.z), HX.TRAFFIC.driverOf(c)]; } } return { w, id, n, mv }; });
+      const r = await ev(() => { const HX = window.HX; let w = 0, id = null, n = 0, mv = 0; for (const c of HX.cars) { if (!(c.ai && c.ai.drv) || c.evt || c.ai.drv.st === 'hold' || c.ai.drv.st === 'pullout') continue; n++; if (Math.abs(c.speed) > 1) mv++; const d = c.ai.drv; if (d.st !== 'stopline' && d.still > w) { w = d.still; id = [c.id, d.st, d.name, Math.round(c.pos.x), Math.round(c.pos.z), HX.TRAFFIC.driverOf(c)]; } } return { w, id, n, mv }; });
       if (r.w > worstStill) { worstStill = r.w; who = r.id; }
       samples += r.n; moving += r.mv;
     }

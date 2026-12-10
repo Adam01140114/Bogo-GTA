@@ -83,6 +83,19 @@ to pin it. The minimap then draws a blue route there, like a sat-nav, and re-rou
   blocked for good. They pull over for sirens, swerve and honk at a wrong-way driver, keep right when you come up
   fast, and work out stand-offs between themselves (one backs up and lets the others go). Nothing is ever
   teleported away in view.
+- **Traffic is going somewhere.** Most drivers are crossing town on a planned route, heading for a kerb space (they
+  pull in, indicating, and the driver gets out and walks off), or driving an Acorn Transit bus from stop to stop.
+  Parked cars pull out now and then: indicator on, wait for a gap, go. The roads follow the clock: busy in the
+  morning and evening rush hours, nearly empty in the small hours; bakery trucks at dawn, buses by day, more taxis
+  and sports cars at night, ice cream vans in the afternoon; homes' streets fill up at night, the school and the
+  shops' car parks by day; fewer people on the pavements late at night.
+- **Things happen on the roads.** Now and then, somewhere near you and out of sight so you come across it:
+  a car breaks down (hazards, smoke, the driver puts out a warning triangle and phones; a Hazel's Towing flatbed
+  comes and winches it aboard), roadworks close a lane (in town the road narrows and the closed side gives way; on
+  country roads temporary traffic lights take turns), two cars crash (the police come with their siren and park
+  behind with lights flashing, sometimes an ambulance; traffic slows to look as it squeezes past), a delivery van
+  stops half in the lane while the courier runs a parcel to a door, the police pull someone over, or an ambulance
+  races past on a call and everyone pulls over. Roadworks and crashes show on the minimap. Knock the cones flying.
 - **Shoot the windshield** and you crack it; the driver is hit and the car coasts to a stop. Traffic motorcycles
   carry riders.
 - **Planes:** W / S (RT / LT) throttle up and down, A / D (stick) bank and turn, Space (stick up) climb, Shift or Q
@@ -144,7 +157,9 @@ modules in `js/` that plug into it through the `HX` object; each one is optional
 - `vehicles.js`: driving physics, crashes, breakable street props, motorcycles, traffic and parked cars, water.
 - `police.js`: the wanted level, the search circle, police tactics, the helicopter, roadblocks and spike strips.
 - `traffic.js`: the traffic's drivers: what each one sees, its temper, and how it decides (passing, giving way,
-  pulling over, getting out of jams).
+  pulling over, getting out of jams); where each is going (routes, parking, buses); how busy the roads are by the hour.
+- `events.js`: things happening on the roads (breakdowns and the tow truck, roadworks, crashes, deliveries, police
+  stops, emergency runs), their little animal people, and Acorn Transit's bus stops.
 - `mapui.js`: the full-screen map (pause menu or M), pins and the blue route on the minimap.
 - `race.js`: Acorn Speedway: its kerbs, tyre walls, stands and pits, AI racers and the races.
 - `aircraft.js`: Acorn Airport, and the planes and helicopters (models and flight).
