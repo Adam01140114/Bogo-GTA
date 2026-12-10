@@ -53,7 +53,10 @@ const BLOCKS = [
   { id: 'pinesN', x0: -680, x1: -465, z0: -790, z1: -450 },
   { id: 'hillsN', x0: -1005, x1: 360, z0: -1005, z1: -795 },
   { id: 'hillsNE', x0: 540, x1: 1005, z0: -1005, z1: -720 },
-  { id: 'hillsS', x0: -1005, x1: 255, z0: 645, z1: 1005 },
+  // the southern hills, with Acorn Airport between them (js/aircraft.js)
+  { id: 'hillsS', x0: -1005, x1: -680, z0: 645, z1: 1005 },
+  { id: 'hillsS2', x0: 170, x1: 255, z0: 645, z1: 1005 },
+  { id: 'hillsS3', x0: -680, x1: 170, z0: 985, z1: 1005 },
   { id: 'hillsSE1', x0: 255, x1: 370, z0: 705, z1: 1005 },
   { id: 'hillsSE2', x0: 530, x1: 905, z0: 705, z1: 1005 },
   { id: 'pastureS', x0: -540, x1: -435, z0: 105, z1: 255, fence: true },
@@ -74,7 +77,8 @@ const AREAS = [
   { id: 'farmS', x0: -600, x1: -232, z0: 30, z1: 420, kind: 'farm' },
   { id: 'golf', x0: 60, x1: 330, z0: 240, z1: 490, kind: 'golf' },
   { id: 'docks', x0: 530, x1: 862, z0: -600, z1: -40, kind: 'docks' },
-  { id: 'yard', x0: 568, x1: 862, z0: 40, z1: 560, kind: 'yard' },
+  { id: 'speedway', x0: 568, x1: 862, z0: 40, z1: 560, kind: 'track' },      // Acorn Speedway (js/race.js)
+  { id: 'airport', x0: -680, x1: 170, z0: 645, z1: 985, kind: 'airport' },   // Acorn Airport (js/aircraft.js)
   { id: 'beachLot', x0: 820, x1: 862, z0: 60, z1: 160, kind: 'lot' },
   { id: 'sand', x0: 878, x1: 1100, z0: -560, z1: 705, kind: 'sand' },
   { id: 'quayW', x0: 351, x1: 370, z0: -800, z1: 700, kind: 'quay' },
@@ -90,6 +94,16 @@ const COVER = [
   { id: 'market', x0: 690, x1: 740, z0: -110, z1: -60 }
 ];
 const VIADUCT = { x: 290, z0: -790, z1: 640, y: 9 };
+// Acorn Speedway: a closed road course on the Harbourside yards (its own little road network: traffic never gets on it;
+// the entry road from Quay Road stops just short of it). PIT: the race cars' garages and boxes inside the main straight.
+const TRACK = { half: 9, ctrl: [[620, 80], [770, 80], [825, 100], [840, 160], [820, 230], [760, 255], [705, 240], [672, 275], [690, 330], [770, 350],
+  [820, 380], [818, 440], [760, 470], [690, 500], [630, 490], [602, 430], [618, 370], [600, 300], [598, 200], [604, 120]],
+  start: { x: 700, z: 80 }, grid: { x0: 708, z: 80 } };
+const PIT = { x0: 648, x1: 782, z: 110, garageZ: 128 };
+// Acorn Airport: a runway east-west, the apron, terminal, hangars and the tower to its north (js/aircraft.js draws and stocks it)
+const AIRPORT = { runway: { x0: -600, x1: 100, z: 880, half: 22 }, apron: { x0: -470, x1: -110, z0: 700, z1: 800 }, taxi: { x: -150, z0: 800, z1: 858 },
+  terminal: { x0: -360, x1: -230, z0: 678, z1: 700 }, hangars: [[-450, 712], [-410, 712]], tower: { x: -190, z: 686 },
+  stands: [{ x: -330, z: 760, kind: 'plane', h: 0 }, { x: -270, z: 760, kind: 'plane', h: 0 }, { x: -200, z: 770, kind: 'heli', h: 0 }, { x: -150, z: 770, kind: 'heli', h: Math.PI / 2 }] };
 
 // ---------------------------------------------------------------- curves
 // Catmull-Rom (centripetal-ish, uniform) through control points, sampled about every 'step' metres
@@ -106,6 +120,21 @@ function spline(ctrl, step){
     }
   }
   out.push(ctrl[ctrl.length - 1].slice());
+  return out;
+}
+// a closed Catmull-Rom loop through ctrl (no kink where it closes), sampled about every 'step' metres
+function loopSpline(ctrl, step){
+  const out = [], n = ctrl.length, P = (i) => ctrl[((i % n) + n) % n];
+  for (let i = 0; i < n; i++) {
+    const p0 = P(i - 1), p1 = P(i), p2 = P(i + 1), p3 = P(i + 2);
+    const L = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]), m = Math.max(1, Math.round(L / step));
+    for (let k = 0; k < m; k++) {
+      const t = k / m, t2 = t * t, t3 = t2 * t;
+      const f = (a, b, c, d) => 0.5 * ((2 * b) + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+      out.push([f(p0[0], p1[0], p2[0], p3[0]), f(p0[1], p1[1], p2[1], p3[1])]);
+    }
+  }
+  out.push(out[0].slice());
   return out;
 }
 function ringPts(){
@@ -160,6 +189,9 @@ function layout(){
   road('Quay Road', [[556, 620], [556, 300], [556, 0], [556, -300], [556, -560], [575, -612], [640, -625], [760, -628], [870, -600]], Object.assign({}, ST, { walks: false, lamps: 'hw' }));
   road('Dock Street', [[556, -300], [700, -306], [868, -300]], Object.assign({}, ST, { rank: 2, walks: false, lamps: null }));
   road('Mill Lane', [[-45, 432], [60, 470], [160, 520], [250, 585], [310, 608], [349, 600]], Object.assign({}, CO, { rank: 2 }));
+  road('Acorn Speedway', TRACK.ctrl.concat([TRACK.ctrl[0]]), { half: TRACK.half, lane: 4.5, speed: 40, kind: 'track', rank: 0, marks: 'track', lamps: null, closed: true, loopSpline: true });
+  road('Speedway Way', [[556, 200], [580, 200]], Object.assign({}, ST, { walks: false, lamps: null, rank: 2 }));
+  road('Airport Road', [[-120, 505], [-128, 580], [-140, 640], [-150, 700]], Object.assign({}, ST, { walks: false, lamps: 'hw', rank: 1 }));
 }
 
 // ---------------------------------------------------------------- road geometry: dense polylines, junctions, network
@@ -231,7 +263,7 @@ function rectGap(x0, x1, z0, z1){
 }
 function buildRoads(){
   for (const d of ROADDEFS) {
-    const pts = d.raw ? d.ctrl.map((p) => p.slice()) : spline(d.ctrl, 4);
+    const pts = d.raw ? d.ctrl.map((p) => p.slice()) : d.loopSpline ? loopSpline(d.ctrl.slice(0, -1), 4) : spline(d.ctrl, 4);
     // the raw ones (ring, connectors) are densified to ~5 m for drawing
     let dense = pts;
     if (d.raw) { dense = [pts[0]]; for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i], n = Math.max(1, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 5)); for (let k = 1; k <= n; k++) dense.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); } }
@@ -326,8 +358,10 @@ function regionAt(x, z){
   if (Math.max(Math.abs(x), Math.abs(z)) < 225) return 'Acorn Ring';
   if (x > RIVER.x0 && x < RIVER.x1) return 'Hazel River';
   if (x > 878) return 'Acorn Beach';
+  if (x > 568 && x < 862 && z > 40 && z < 560) return 'Acorn Speedway';
   if (x > RIVER.x1) return z < -40 ? 'Port Pinecone' : 'Harbourside';
   if (z < -226 && x > -465) return 'Oakridge';
+  if (x > -680 && x < 170 && z > 645 && z < 985) return 'Acorn Airport';
   if (x < -600 && z > 300) return 'Lake Whiskers';
   if (x < -230) return 'Hazel Hollow';
   if (z > 226) return 'Pinewood';
@@ -372,6 +406,8 @@ function parking(){
   for (const z of [-56, -48]) for (let x = -264; x <= -232; x += 3) out.push({ x, z, h: 0, kind: 'lot', area: 'Rusty Acorn Diner' });
   for (const z of [-411, -402]) for (let x = -146; x <= -104; x += 2.8) out.push({ x: Math.round(x * 100) / 100, z, h: z < -405 ? 0 : PI, kind: 'lot', area: 'Oakridge Elementary' });
   for (const x of [826, 836, 846, 856]) for (let z = 66; z <= 154; z += 2.8) out.push({ x, z: Math.round(z * 100) / 100, h: x === 826 || x === 846 ? -HP : HP, kind: 'lot', area: 'Acorn Beach' });
+  // the speedway's pit boxes, facing the straight (race cars)
+  for (let x = PIT.x0 + 6; x <= PIT.x1 - 6; x += 12) out.push({ x, z: PIT.z, h: 0, kind: 'pit', area: 'Acorn Speedway' });
   // along the docks and the warehouses
   for (let z = -540; z <= -80; z += 7) out.push({ x: 566.5, z, h: 0, kind: 'kerb', area: 'Port Pinecone' });
   // kerbside on the suburb streets, the town connectors and River Drive (the right-hand kerb lane)
@@ -400,7 +436,7 @@ function paintMap(HX, c){
   for (const b of BLOCKS) if (/pines/.test(b.id)) F('#3f6a38', b.x0, b.x1, b.z0, b.z1);
   F('#7a8a5a', -675, -600, -435, 255);
   for (const a of AREAS) {
-    const col = { lot: '#7c7f84', plaza: '#a8a49a', school: '#9fbf7a', farm: '#8fa85a', golf: '#7ec06a', docks: '#9a968c', yard: '#a09a8a', sand: '#e8d8a0', quay: '#b0aa9e', park: '#62a04e', suburb: '#6f9a52' }[a.kind];
+    const col = { lot: '#7c7f84', plaza: '#a8a49a', school: '#9fbf7a', farm: '#8fa85a', golf: '#7ec06a', docks: '#9a968c', yard: '#a09a8a', track: '#6fa04e', airport: '#8fae66', sand: '#e8d8a0', quay: '#b0aa9e', park: '#62a04e', suburb: '#6f9a52' }[a.kind];
     if (col) F(col, a.x0, a.x1, a.z0, a.z1);
   }
   // fields: stripes of crops
@@ -414,6 +450,8 @@ function paintMap(HX, c){
   // the bridges and the pier (the road on them is the core's)
   c.fillStyle = '#c8823a'; for (const b of BRIDGES) c.fillRect(b.x0, b.z - b.rail - 0.6, b.x1 - b.x0, (b.rail + 0.6) * 2);
   c.fillStyle = '#b08a5a'; c.fillRect(PIER.x0, PIER.z0, PIER.x1 - PIER.x0, PIER.z1 - PIER.z0);
+  // the airport: the runway, its taxiway and the apron
+  { const A = AIRPORT; c.fillStyle = '#5a5e66'; c.fillRect(A.runway.x0, A.runway.z - A.runway.half, A.runway.x1 - A.runway.x0, A.runway.half * 2); c.fillRect(A.taxi.x - 8, A.taxi.z0, 16, A.taxi.z1 - A.taxi.z0); c.fillStyle = '#9a968c'; c.fillRect(A.apron.x0, A.apron.z0, A.apron.x1 - A.apron.x0, A.apron.z1 - A.apron.z0); c.fillStyle = '#f4f4f0'; for (let x = A.runway.x0 + 20; x < A.runway.x1 - 20; x += 40) c.fillRect(x, A.runway.z - 0.8, 20, 1.6); }
   // the railway
   c.fillStyle = '#8a8478'; c.fillRect(VIADUCT.x - 3.5, VIADUCT.z0, 7, VIADUCT.z1 - VIADUCT.z0);
   // names
@@ -434,7 +472,8 @@ window.HeistWorld = {
       parking();
       HX.waterAt = waterAt; HX.coverAt = coverAt;
       HX.world = { roads: W.roads, junctions: W.junctions, bridges: BRIDGES, river: RIVER, sea: SEA, lake: LAKE, blocks: BLOCKS, areas: AREAS, cover: COVER,
-        waterLevel, regionAt, roadGap, blockedAt, onBridge, stats: W.stats };
+        waterLevel, regionAt, roadGap, blockedAt, onBridge, stats: W.stats,
+        track: Object.assign({}, TRACK, { road: W.roads.find((r) => r.kind === 'track') }), pit: PIT, airport: AIRPORT, extraPlaces: [['Acorn Speedway', 720, 60], ['Acorn Airport', -250, 840]] };
       const km = W.roads.reduce((s, r) => s + r.len - (r.from || 0), 0) / 1000;
       W.stats.roadKm = Math.round(km * 10) / 10;
       console.log('HeistWorld: ' + W.roads.length + ' roads, ' + W.stats.roadKm + ' km, ' + W.junctions.length + ' junctions, network ' + HX.roads.nodes.length + ' nodes / ' + HX.roads.edges.length + ' edges, ' + HX.parkSpots.length + ' parking spots');
@@ -443,10 +482,11 @@ window.HeistWorld = {
   map(hx, c){ try { paintMap(hx, c); } catch (e) { console.error('HeistWorld.map', e); } },
   ready(hx){ try { if (window.HeistWorldLook) window.HeistWorldLook.build(hx, W, api()); } catch (e) { console.error('HeistWorld.ready', e); } },
   frame(hx, dt){ try { if (window.HeistWorldLook && W.built) window.HeistWorldLook.frame(hx, dt, W); } catch (e) { if (!W.ferr) { W.ferr = 1; console.error('HeistWorld.frame', e); } } },
-  get stats(){ return W.stats; }
+  get stats(){ return W.stats; },
+  api: () => api()                 // the layout helpers (areaAt, roadGap, waterAt, fbm…) for js/nature.js and friends
 };
 function api(){
-  return { W, R: () => R(), rr, rpick, seeded, vnoise, fbm, sstep, lerp, clamp, yawOf, spline, project, pointAt, roadGap, rectGap, areaAt, blockedAt, waterAt, coverAt, onBridge, regionAt,
+  return { TRACK, PIT, AIRPORT, W, R: () => R(), rr, rpick, seeded, vnoise, fbm, sstep, lerp, clamp, yawOf, spline, project, pointAt, roadGap, rectGap, areaAt, blockedAt, waterAt, coverAt, onBridge, regionAt,
     CITY, RIVER, SEA, LAKE, BRIDGES, PIER, BLOCKS, AREAS, COVER, VIADUCT };
 }
 })();

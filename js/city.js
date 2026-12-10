@@ -461,7 +461,10 @@ function makeAtlas(){
     farm: ['HAZEL HOLLOW FARM', '#7a3a22', '#f4ecd0', 'leaf', 'fresh eggs · apples · hay'],
     lake: ['LAKE WHISKERS', '#2f5a6a', '#f4ecd0', 'drop', 'boats · bait · cabins'],
     market: ['DOCKSIDE FISH MARKET', '#1f4a6a', '#ffffff', 'drop', 'fresh every morning'],
-    icecream: ['SCOOPS AHOY', '#e86a8a', '#ffffff', 'star', 'ice cream on the pier']
+    icecream: ['SCOOPS AHOY', '#e86a8a', '#ffffff', 'star', 'ice cream on the pier'],
+    speedway: ['ACORN SPEEDWAY', '#1b1c20', '#f6c21c', 'star', 'race day, every day', 1],
+    pits: ['PIT LANE', '#d8342a', '#ffffff', '', 'speed limit 15'],
+    finish: ['START  /  FINISH', '#f4f1ea', '#1b1c20', '', '']
   };
   for (const k in SG) { const s = SG[k]; CS[k] = cell(320, 66, signP(s[0], s[1], s[2], s[3], s[4], s[5]), true); }
   // ---- posters, boards and the rest
