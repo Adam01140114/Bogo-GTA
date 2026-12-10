@@ -1005,6 +1005,17 @@ function build(kind, HX){
   add('rev', rev, false);
   add('sign', S.sign, false);
   const glowM = add('glow', S.glow, false); if (glowM) { glowM.receiveShadow = false; glowM.renderOrder = 2; glowM.visible = false; }
+  // turn signals: an amber lamp at each corner (left pair and right pair blink apart); c.blink -1 / +1, c.hazard both
+  let blinkL = null, blinkR = null;
+  if (!isBike && G.paint) {
+    if (!G.paint.boundingBox) G.paint.computeBoundingBox();
+    const bb = G.paint.boundingBox, xw = Math.max(0.5, Math.min(bb.max.x, -bb.min.x) - 0.1);
+    const hy = I.head && I.head.length ? I.head[0][1] : 0.7, ty = I.tail && I.tail.length ? I.tail[0][1] : 0.8;
+    const amber = () => new T.MeshStandardMaterial({ color: new T.Color(0x7a4a10).convertSRGBToLinear(), emissive: new T.Color(0xffa020).convertSRGBToLinear(), emissiveIntensity: 0, roughness: 0.3, flatShading: true });
+    blinkL = amber(); blinkR = amber();
+    const lamp = new T.BoxGeometry(0.16, 0.09, 0.05);
+    for (const [sx, mat] of [[-1, blinkL], [1, blinkR]]) for (const [y, z] of [[hy, bb.min.z + 0.01], [ty, bb.max.z - 0.01]]) { const m = new T.Mesh(lamp, mat); m.position.set(sx * xw, y, z); body.add(m); }
+  }
   let red = null, blue = null;
   if (variant === 'police' || variant === 'pbike') {
     red = new T.MeshStandardMaterial({ color: new T.Color(0xff2a2a).convertSRGBToLinear(), emissive: new T.Color(0xff1010).convertSRGBToLinear(), emissiveIntensity: 0.1, roughness: 0.3, flatShading: true });
@@ -1162,6 +1173,7 @@ function build(kind, HX){
     tail.emissiveIntensity = 0.35 + night * 0.9 + st.brake * 2.6;
     rev.emissiveIntensity = c.speed < -0.3 ? 1.8 : 0;
     if (glowM) glowM.visible = night > 0.04;
+    if (blinkL) { const on = Math.floor((HX.time || 0) * 2.6 + c.id * 0.37) % 2 === 0, b = c.blink || 0; blinkL.emissiveIntensity = on && (b < 0 || c.hazard) ? 2.4 + night : 0; blinkR.emissiveIntensity = on && (b > 0 || c.hazard) ? 2.4 + night : 0; }
 
     // effects (only near a camera, to save particles)
     if (!HX.emit || c.sinkY || !nearView(c.pos.x, c.pos.z, 70)) return;
