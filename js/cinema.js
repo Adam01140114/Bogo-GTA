@@ -983,6 +983,60 @@ function introScene(done){
     ]
   };
 }
+// ---- the opening on your own (solo): Bogo talks it over with nobody
+const SOLO_ENTER = [
+  [0, 'Okay. Act natural. Natural.', 0, ''],
+  [0, 'In and out. Easy. Probably.', 0, ''],
+  [0, 'Masks on. ...I don\'t have a mask.', 0, ''],
+  [0, 'Nobody panics. Especially me.', 0, '']
+];
+function soloIntroScene(done){
+  const hc = (i) => H().couch[i];
+  const front = (dx, dy, dz) => () => V(hc(0).x + dx, 1.55 + dy, hc(0).z - dz);
+  const hd = (dy) => (S) => S.head(0, dy);
+  const tv = () => V(-91, 1.3, 76.6);
+  const base = introScene(done);
+  return Object.assign({}, base, {
+    id: 'intro',
+    beats: [
+      base.beats[0],
+      { say: { who: 0, text: 'Okay, me. Good news, or bad news?' }, fadeIn: 0.35,
+        cam: { path: [front(0.1, 0.12, 3.2), front(0.05, 0.08, 2.8)], look: hd(-0.15), fov: 42 },
+        act: { 0: { look: 'cam', expr: 'talk' } }, place: null, on(){ Music.ambWant = 0.35; } },
+      { say: { who: 0, text: "Bad news. Rent's due Friday." },
+        cam: { path: [front(0.55, 0, 2.3), front(0.5, -0.02, 2.15)], look: hd(-0.12), fov: 36 },
+        act: { 0: { look: tv, expr: 'worried', tilt: 0.14 } } },
+      { say: { who: 0, text: "And the acorn jar's been empty since Tuesday." },
+        cam: { path: [() => V(hc(0).x + 1.05, 1.8, hc(0).z - 0.85), () => V(hc(0).x + 1.0, 1.78, hc(0).z - 0.98)], look: hd(-0.08), fov: 40 },
+        act: { 0: { look: 'cam', expr: 'worried' } } },
+      { say: { who: 0, text: 'I ate the last one. It was stale. I regret nothing.' },
+        cam: { path: [front(-0.5, 0, 2.3), front(-0.45, -0.02, 2.1)], look: hd(-0.1), fov: 38 },
+        act: { 0: { look: 'cam', expr: 'happy', nod: true, hx: -0.12 } } },
+      { say: { who: 0, text: 'I could always... get a job?' },
+        cam: { path: [() => V(hc(0).x - 2.4, 2.1, hc(0).z - 2.6), () => V(hc(0).x - 2.2, 2.0, hc(0).z - 2.4)], look: hd(-0.3), fov: 42, drift: 0.006 },
+        act: { 0: { look: 'cam', expr: 'worried', tilt: -0.12 } } },
+      { d: 1.1, sting: 'scratch', cam: { path: [front(0, -0.1, 3.0)], look: hd(-0.2), fov: 38, drift: 0 }, act: { 0: { look: 'cam', expr: 'neutral', hx: 0 } } },
+      { say: { who: 0, text: 'Nah.' }, d: 1.5,
+        cam: { path: [front(0, -0.1, 3.0), front(0, -0.12, 2.75)], look: hd(-0.2), fov: 38, drift: 0 },
+        act: { 0: { look: 'cam', expr: 'happy', nod: true } }, on(){ Music.sting('resume'); } },
+      { say: { who: 0, text: 'You know who has a whole vault full of acorns?' },
+        cam: { path: [() => V(hc(0).x - 0.5, 2.05, hc(0).z + 0.75), () => V(hc(0).x - 0.4, 2.0, hc(0).z + 0.6)], look: [() => V(-91, 1.2, 76.6), () => V(-91.2, 1.25, 76.6)], fov: [40, 36] },
+        act: { 0: { look: tv, expr: 'happy', hx: 0 } }, sting: 'tension' },
+      { say: { who: 0, text: 'The Acorn Bank.' },
+        cam: { path: [front(0.5, -0.03, 2.3), front(0.45, -0.05, 1.95)], look: hd(-0.08), fov: [36, 32] },
+        act: { 0: { look: 'cam', expr: 'happy', nod: true, tilt: 0.16 } } },
+      { say: { who: 0, text: 'In and out. Nobody gets hurt. Not even me.' },
+        cam: { path: [front(1.6, -0.1, 2.9), front(1.4, -0.12, 2.7)], look: hd(-0.25), fov: 42 },
+        act: { 0: { look: 'cam', expr: 'happy', tilt: 0 } } },
+      { say: { who: 0, text: "Blaster. Car. Driveway. Let's go." },
+        cam: { path: [() => V(hc(0).x + 0.2, 0.55, hc(0).z - 3.2), () => V(hc(0).x + 0.1, 0.5, hc(0).z - 2.9)], look: hd(-0.1), fov: [46, 42], drift: 0.004 },
+        act: { 0: { look: 'cam', expr: 'happy', hop: 0.3, tilt: 0 } },
+        on(S){ S.data.standing = true; Music.sfx('whoosh'); },
+        at: [[0.55, (S) => { S.data.armed = true; Music.sfx('click'); if (HX.sfx && HX.sfx.reload) safe(HX.sfx.reload); }]] },
+      base.beats[base.beats.length - 1]
+    ]
+  });
+}
 let introDone = null;
 function endOnce(done){
   if (!done || introDone === done) return;
@@ -1002,7 +1056,9 @@ function enterScene(){
   return {
     id: 'enter', skip: 'scene', freeze: true, minT: 0.7,
     start(S){
-      const G = HX.G, L = lines[(G.players[0].ch + G.players[1].ch * 3) % lines.length];
+      const G = HX.G;
+      // on your own: talking to yourself (a second line only if there's someone to say it)
+      const L = G.players.length < 2 ? SOLO_ENTER[G.players[0].ch % SOLO_ENTER.length] : lines[(G.players[0].ch + G.players[1].ch * 3) % lines.length];
       S.data.L = L;
       S.data.inCar = G.players.filter(p => p.car === G.car).length;
     },
@@ -1061,7 +1117,7 @@ function vaultScene(){
     start(S){
       const G = HX.G;
       // the player who isn't the arrival scene's speaker gets the line
-      S.data.who = (G.players[0].ch + G.players[1].ch * 3) % 2 ? 0 : 1;
+      S.data.who = G.players.length < 2 ? 0 : (G.players[0].ch + G.players[1].ch * 3) % 2 ? 0 : 1;
       // whoever is nearest the vault reacts
       let best = 0, bd = 1e9;
       G.players.forEach((p, i) => { const d = p.pos.distanceTo(B_().vault); if (d < bd && !p.car) { bd = d; best = i; } });
@@ -1260,7 +1316,7 @@ window.HeistCinema = {
     introDone = null; E.wait = false; E.linger = null;
     if (UI.wait) UI.wait.classList.remove('on');
     Music.mood('home', 1.5);
-    play(introScene(done));
+    play(HX.G.players.length < 2 ? soloIntroScene(done) : introScene(done));
   },
   introTick(hx, dt, advance){
     if (advance) tap();
