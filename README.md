@@ -40,7 +40,10 @@ them), or gets back up after 30 seconds.
 
 ## The world
 
-Acornville sits in the middle of a 2 km world, ringed by the Acorn Ring parkway:
+Acornville sits in the middle of a 2.2 km world, ringed by the Acorn Ring parkway. **The world has no edge:** it
+wraps round like a globe. Drive east over the Bay Causeway and you come out on Westgate Pass heading for Lake
+Whiskers; drive north up North Road through the hills and you come out on South Road by the airport. Fly, walk or
+drive: you can keep going in a straight line for ever.
 
 - **Oakridge** to the north: streets of houses, Oakridge Elementary, and Burrowdale Plaza with its shops and
   covered parking deck.
@@ -131,6 +134,16 @@ modules in `js/` that plug into it through the `HX` object; each one is optional
   hills and forests; then every region), drawn with the town's kit and hidden past the fog.
 - `vehicles.js`: driving physics, crashes, breakable street props, motorcycles, traffic and parked cars, water.
 - `police.js`: the wanted level, the search circle, police tactics, the helicopter, roadblocks and spike strips.
+- `mapui.js`: the full-screen map (pause menu or M), pins and the blue route on the minimap.
+- `race.js`: Acorn Speedway: its kerbs, tyre walls, stands and pits, AI racers and the races.
+- `aircraft.js`: Acorn Airport, and the planes and helicopters (models and flight).
+- `nature.js`: grass and wild flowers that sway in the wind round you, rippling water with a swell on the bay and
+  foam on the shores, and flocks of birds (gulls over the water).
+- `wrap.js`: the world wrapping round: the scenery near each edge is drawn again across it, and anything that
+  crosses (with the police on its tail) comes out on the other side.
+
+`QUALITY.md` is the standard every addition meets: how it should look close up and far away, by day and night, and
+the budgets that keep it smooth on a phone.
 
 ## Controls
 

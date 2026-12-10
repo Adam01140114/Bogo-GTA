@@ -99,6 +99,8 @@ The tests in `tools/` start their own server on a free port (see §7).
 | `js/mapui.js` | the pause-menu map (M), pins, the blue route on the minimap (`HX.map`) |
 | `js/race.js` | Acorn Speedway: its look, AI racers, the race and lap timer (`HX.race`) |
 | `js/aircraft.js` | Acorn Airport: its look, plane and helicopter models and flight (`HX.AIR`; vehicles.js hands `c.air` cars to it) |
+| `js/nature.js` | grass, flowers, birds round each view; the water's ripples, swell and foam (`HeistNature.stats`) |
+| `js/wrap.js` | the wrap-around world: ghosts of the edge scenery and colliders, crossings, the radar past the edge (`HX.wrap`) |
 
 ---
 
@@ -161,18 +163,29 @@ Everything below is committed on `main` and checked with the headless tests in `
 - Busted (js/police.js `bustTick`, `BUST_T` 2.4 s): on foot a cop within 2.2 m while you're slow and not shooting;
   in a car, boxed in and stopped 1.5 s with a cop within 3.6 m. The AI partner is never arrested.
 - Solo is truly solo (one player); the AI partner only fills an empty second seat in two-player modes.
+- The wrap-around world (js/wrap.js): the seams are x = ±1100 and z = ±1100. Four roads cross them, straight on: the
+  Bay Causeway (east, z 0) ↔ Westgate Pass (west), North Road ↔ South Road (x 150). world.js answers ground questions
+  (waterAt, roadGap, areaAt, blockedAt, regionAt…) with wrapped coordinates. Scenery within 480 m of an edge is drawn
+  again across it ("ghosts", built once in HeistWrap.ready from the finished scene: anything added later near an edge
+  won't have one), colliders within 90 m are copied. A crossing player brings their car, passengers, the police cars,
+  cops and bots near them; traffic and parked cars stay where they are. `HX.fire('wrap', {dx, dz, x, z, r})` lets
+  modules move what they keep (police.js moves the search area and the helicopter). Dynamic things (cars, people)
+  on the far side of a seam aren't drawn until you cross.
+- Three.js r128 traps met here: a Lambert material gets no `cameraPosition` (use the view matrix); `smoothstep` needs
+  edge0 < edge1; `InstancedMesh.setColorAt` sizes its buffer by the current `count` (make `instanceColor` yourself
+  before setting count to 0); a two-sided Lambert lights back faces from below (nature.js swaps in the front light).
 
 ## 6. Next, in order
 
 The owner's list from December 9 (in this order):
-1. Make the world alive: wind-blown grass near the camera, waves and shore foam, gentle terrain away from the roads,
-   rocks, flowers, fences, power lines; boats, a train on the viaduct, birds, pedestrians out of town.
-2. A quality system: a QUALITY.md standard (distance fades for lights and effects, LOD, day and night screenshot
-   review, budgets), a perf test that fails over budget, and a runtime governor (pixel ratio and shadows by fps).
+1. More life (grass, flowers, waves, foam and birds are in, js/nature.js): gentle terrain away from the roads, rocks,
+   fences, power lines; boats, a train on the viaduct, pedestrians out of town.
+2. Quality: QUALITY.md and the pixel-ratio governor (`HX.GOV`) are in; still to do: make tools/perf.test.js fail over
+   the budgets, and let the governor drop shadows too.
 3. The "diorama" look (the owner's Blender reference): bevelled kit shapes, baked vertex AO, bloom, softer shadows,
    a warm grade; lighter on phones. Prototype one street first.
-4. A bigger world that wraps round (drive off one edge, come back on the other) with seamless edges, larger and more
-   varied as new places are added.
+4. Make the world bigger and more varied as new places come (the wrap is done: js/wrap.js reads `WORLD_HALF`; a
+   bigger world means moving the edge bands and the seam roads with it).
 5. Then: getaway balance with real players, Mission 2 (the end screen promises it).
 
 ## 7. Testing
