@@ -102,6 +102,7 @@ The tests in `tools/` start their own server on a free port (see §7).
 | `js/traffic.js` | the traffic drivers: perception, tempers, passing, give-way, sirens, deadlocks, trips and parking, the clock (`HX.TRAFFIC`; vehicles.js hands each cruising car to it) |
 | `js/endless.js` | the endless world: districts, lattice roads, water, bridges from a seed; streamed chunks (graph, look, colliders, props, parking, pavement loops); signals (`HX.ENDLESS`) |
 | `js/run.js` | the escape run: score, combos, ten levels, HUD line, best score (`HX.RUN`) |
+| `js/chaos.js` | the escape run's levels 6-10: the unit mix (`unitFor`, `retire`), guns, the tank's cannon, shells/rockets/bombs, landmines, the gunship, airstrikes, explosions (`HX.CHAOS.boom`), the red sky (`HX.CHAOS`) |
 | `js/events.js` | things happening on the roads: breakdowns, roadworks, crashes, deliveries, police stops, emergency runs; their people; the bus stops (`HX.EVENTS`) |
 | `js/nature.js` | grass, flowers, birds round each view; the water's ripples, swell and foam (`HeistNature.stats`) |
 | `js/wrap.js` | the wrap-around world: ghosts of the edge scenery and colliders, crossings, the radar past the edge (`HX.wrap`) |
@@ -225,10 +226,32 @@ Everything below is committed on `main` and checked with the headless tests in `
   left in PROPS marked gone), parking spaces into `HX.parkSpots`, pavement loops into `HX.spots.sidewalkLoops`.
   The run (js/run.js) starts from `resetTo('E')` (a new `G.runSeed` each run, sent to an online partner with
   'start' / 'reset'); police.js `escapeWanted()` sets the stars from the run's level and marks the crew seen
-  every tick (no search circle, no losing them); past level 5, two more police cars a level. Skipped in endless:
+  every tick (no search circle, no losing them); past level 5, 1.5 more units a level. Skipped in endless:
   world, worldlook, regions, city's build, interiors, cinema, mapui, race, aircraft, nature, wrap (MODS in
   index.html). Known: an online partner's props break locally only (prop ids differ by page); no bus stops in the
   endless world yet; the pause map is off there (the minimap draws the streamed roads).
+- The crazier levels (js/chaos.js, December 10): police.js `spawnUnit` asks `HX.CHAOS.unitFor(units)` for the model
+  ('police', 'police:swat' / 'suv' / 'jeep' / 'tank'; js/cars.js builds them, js/vehicles.js STATS has their mass and
+  speed; the jeep's gun and the tank's turret are `v.turret`, a group that turns, `v.muzzle` in its space) and
+  `crewFor(c)` (SWAT 4, tank 0); tanks spawn 140-240 m ahead; SWAT trucks always ram, tanks have their own role and
+  stay out of PIT/intercept. `HX.CHAOS.retire(units)` makes the old mix drop back one unit at a time once the level
+  moves on (a kind the level doesn't send goes first; from 8 the army replaces the police cars). Roadblocks are SWAT
+  trucks at 6-7, jeeps from 8. On top, chaos.js runs on the host: SUV gunmen and jeep guns (bursts at the car, hits
+  on the car's health), the tank's cannon (leads you, 75 m/s shells), landmines placed 45-80 m ahead on the road
+  (any car or person sets them off), the gunship (holds a spot off to your side, 2-rocket salvos, a chin gun;
+  shootable like the police helicopter, 600 hp), airstrikes (a jet or at 10 a bomber flies your heading and bombs
+  where you'll be if you keep going). Every blast is `boom()`: car damage (falls off with distance) and a shove
+  (`kick`, by mass; the page driving a car throws it), a hop (`c.hopY`: pos.y and prev.y together, the group tilts;
+  every page), people and props, a close shave (+25), a scorch mark, camera shake (`HX.shake` -> `p.shake` in
+  updateCam), sprite fire and smoke (pooled; the core's particles are opaque polyhedra: big ones read as rocks),
+  one point light for the flash (always in the scene). Online, netWrite `x.cz` sends mines, shots, aircraft, new
+  booms (by sequence), tracers and turret yaws; the guest draws them and throws its own car. Balance knobs: `BOOM`
+  (radius, damage), `MIX`, `TANKS`, `SHIPS`, gun ranges/hit chances in `guns()`/`bullet()`, salvo timing in
+  `shipTick`, strike timing in `strikesTick`. The getaway car has 600 hp; from level 9 a stopped car is wrecked in
+  seconds, a moving one lasts much longer; there's no repair yet (pickups are next).
+- Online in the endless world was broken until December 10: the guest's page threw on every world message
+  (`applyWorld` showed the bank's cash bags, which the endless world doesn't have), so nothing after it synced.
+  Fixed; tools/chaos.test.js now covers online play in the endless world.
 - Three.js r128 traps met here: a Lambert material gets no `cameraPosition` (use the view matrix); `smoothstep` needs
   edge0 < edge1; `InstancedMesh.setColorAt` sizes its buffer by the current `count` (make `instanceColor` yourself
   before setting count to 0); a two-sided Lambert lights back faces from below (nature.js swaps in the front light).
@@ -242,9 +265,10 @@ github.com/Adam01140114/smashyroad ("Getaway Blocks": endless chunked noise worl
 score from police to SWAT, special forces, army and tanks, an attack helicopter, bombers and finally aliens;
 roadblocks, mines, power-ups, cash, ~80 unlockable vehicles; a run ends arrested, out of hearts, or idle too long).
 **Stage 1 done (December 10, the owner chose endless chunks):** the game opens in the endless world (`?classic` for
-the hand-made one and the bank job) and plays as an escape run (js/run.js); see §5 "Endless". Next, in order:
-SWAT / army / tanks / attack helicopter / airstrikes / a chaos finale for levels 6-10; pickups (nitro, repair,
-shield, cash) and ramps; slow motion and shake on big crashes; a garage of unlockable vehicles; landmarks and
+the hand-made one and the bank job) and plays as an escape run (js/run.js); see §5 "Endless".
+**Stage 2 done (December 10, the owner chose "Crazier levels 6-10"):** SWAT, special forces, the army with mines,
+tanks, gunships, airstrikes and total war (js/chaos.js; see §5 "The crazier levels"). Next, in order: pickups (nitro,
+repair, shield, cash) and ramps; slow motion and shake on big crashes; a garage of unlockable vehicles; landmarks and
 more district looks (docks, beach, downtown plazas); the pause map for the endless world.
 The original proposal:
 1. The run: menu -> pick a car -> straight into a chase. Survival time x wanted-level multiplier plus smash, near-miss,
@@ -300,6 +324,10 @@ The owner's list from December 9 (in this order):
   - `node tools/endless.test.js`: the escape game: the menu, a run's start, the same world for the same seed,
     chunks coming and going with everything bounded, 6 km out, water and bridges, the score, the levels and the
     police, busted, Run again (about 4 min). The other tests open `?classic` (tools/harness.js) unless given a query.
+  - `node tools/chaos.test.js`: levels 6-10: the four new units, which units each level sends and the old ones
+    dropping back, a live run from 6 to 10 (guns, mines, a tank's cannon, the gunship, an airstrike, the red sky, fps),
+    explosions (damage, hops, people, a close shave), shooting a gunship down, a tank's 600, a clean restart, and
+    online play in the endless world (about 6 min; screenshots tools/.out/chaos-*.png).
   - `node tools/events.test.js`: the clock (density, mix, parking, people), every event's whole story in ordinary
     traffic, roadworks staged in town and the country (everyone through, no crashes, the lights take turns), a bus at
     its stop, trips, parking and pull-outs (about 9 min; screenshots tools/.out/events-*.png).
