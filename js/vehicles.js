@@ -45,6 +45,11 @@ const STATS = {
   icecream: { m: 2300, hl: 2.35, hw: 1.02, a: 1.4, b: 1.4, cgH: 1.0, acc: 4.8, vmax: 27, mu: 1.16, steer: 0.58, eng: { idle: 30, red: 115, filt: 650 } },
   ambulance: { m: 2600, hl: 2.35, hw: 1.02, a: 1.4, b: 1.4, cgH: 0.95, acc: 6.8, vmax: 37, brake: 14, mu: 1.28, steer: 0.58, assist: 0.65, eng: { idle: 30, red: 125, filt: 720 } },
   tow: { m: 5200, hl: 3.75, hw: 1.22, a: 2.0, b: 2.6, cgH: 1.1, acc: 4.6, vmax: 30, brake: 11, mu: 1.08, steer: 0.55, sens: 16, rest: 0.08, gears: 6, eng: { idle: 24, red: 95, filt: 520 } },
+  // the escape run's heavier units (js/chaos.js): an armoured truck that rams, a fast black SUV, the army's jeep, a tank
+  swat: { m: 5400, hl: 2.95, hw: 1.16, a: 1.75, b: 1.75, cgH: 1.0, acc: 8.2, vmax: 40, brake: 13, mu: 1.32, steer: 0.55, sens: 15, assist: 0.72, rest: 0.08, eng: { idle: 26, red: 110, filt: 600 } },
+  suv: { m: 2300, hl: 2.48, hw: 1.06, a: 1.45, b: 1.5, cgH: 0.75, acc: 10.8, vmax: 46, brake: 17, mu: 1.56, assist: 0.72, eng: { idle: 30, red: 150, filt: 820 } },
+  jeep: { m: 2500, hl: 2.32, hw: 1.1, a: 1.36, b: 1.36, cgH: 0.8, acc: 9.2, vmax: 41, mu: 1.48, assist: 0.7, eng: { idle: 26, red: 125, filt: 620 } },
+  tank: { m: 42000, hl: 3.45, hw: 1.72, a: 1.75, b: 1.75, cgH: 1.0, acc: 3.8, vmax: 21, vrev: 6, brake: 9, mu: 2.4, steer: 0.95, sens: 40, hb: 1, assist: 0.95, rest: 0.02, gears: 3, eng: { idle: 16, red: 55, filt: 300, vol: 1.3 } },
   pickup: { m: 1900, hl: 2.32, hw: 1.02, a: 1.4, b: 1.44, cgH: 0.7, acc: 7, vmax: 35, mu: 1.32, eng: { idle: 28, red: 125, filt: 650 } },
   truck: { m: 6500, hl: 3.75, hw: 1.22, a: 2.0, b: 2.6, cgH: 1.2, acc: 4.2, vmax: 28, brake: 10, mu: 1.05, steer: 0.55, sens: 16, rest: 0.08, gears: 6, eng: { idle: 22, red: 90, filt: 480 } },
   bus: { m: 11000, hl: 5.62, hw: 1.28, a: 3.0, b: 3.3, cgH: 1.3, acc: 3.3, vmax: 24, brake: 9, mu: 1.0, steer: 0.62, sens: 18, rest: 0.06, eng: { idle: 20, red: 80, filt: 420 } },

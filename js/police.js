@@ -410,11 +410,13 @@ function spawnPoint(f, dmin, dmax, ahead){
   }
   return best;
 }
-function spawnUnit(mode){
+function spawnUnit(mode, units){
   const G = HX.G, f = mode === 'search' && S.circle ? S.circle : S.focus;
+  // the escape run's higher levels send heavier units (js/chaos.js says which): a tank comes the other way, from ahead
+  const kind = mode !== 'patrol' && HX.CHAOS ? HX.CHAOS.unitFor(units || polCars().filter(c => !c.wreck)) : 'police', tank = kind === 'police:tank';
   const sp = hyp(S.fvel.x, S.fvel.z);
-  const ahead = mode === 'chase' && sp > 8 && Math.random() < 0.6 ? { x: S.fvel.x / sp, z: S.fvel.z / sp } : null;
-  const n = mode === 'patrol' ? spawnPoint(S.focus, 160, 320, null) : spawnPoint(f, 95, 230, ahead);
+  const ahead = sp > 3 && (tank || (mode === 'chase' && sp > 8 && Math.random() < 0.6)) ? { x: S.fvel.x / sp, z: S.fvel.z / sp } : null;
+  const n = mode === 'patrol' ? spawnPoint(S.focus, 160, 320, null) : tank ? spawnPoint(S.focus, 140, 240, ahead) : spawnPoint(f, 95, 230, ahead);
   if (!n) return null;
   // on the link that heads most towards the crew, in the right-hand lane
   let L = null, bd = -2;
@@ -422,9 +424,9 @@ function spawnUnit(mode){
   if (!L) return null;
   const ux = (L.m.x - n.x) / L.len, uz = (L.m.z - n.z) / L.len, off = Math.min(10, L.len * 0.4), lane = L.e && L.e.lane || 3.5;
   const x = n.x + ux * off - uz * lane, z = n.z + uz * off + ux * lane;
-  for (const o of HX.cars) if (hyp(o.pos.x - x, o.pos.z - z) < 7) return null;
-  const c = HX.makeCar('police', x, z, Math.atan2(-ux, -uz));
-  c.crew = 2; c.ai = { pol: true, mode, t: 0, role: 'chase' };
+  for (const o of HX.cars) if (hyp(o.pos.x - x, o.pos.z - z) < (tank ? 10 : 7)) return null;
+  const c = HX.makeCar(kind, x, z, Math.atan2(-ux, -uz));
+  c.crew = HX.CHAOS ? HX.CHAOS.crewFor(c) : 2; c.ai = { pol: true, mode, t: 0, role: 'chase' };
   tune(c);
   c.siren = G.stars > 0 && mode !== 'patrol';
   if (mode === 'patrol') c.kind = 'patrol';
@@ -447,11 +449,16 @@ function spawnTick(dt){
   S.spawnT = st >= 3 ? rand(1.4, 2.6) : st > 0 ? rand(2.2, 4) : rand(4, 8);
   if (G.step === 'intro' || (HX.cine && HX.cine.freezeWorld)) return;
   const units = polCars().filter(c => !c.wreck && c.ai.mode !== 'leave' && c.ai.mode !== 'block' && !(c.ai.mode === 'parked' && c.crew <= 0 && c.ai.abandoned));
-  const extra = running() ? Math.max(0, HX.RUN.level - 5) * 2 : 0;
+  const extra = running() ? Math.round(Math.max(0, HX.RUN.level - 5) * 1.5) : 0;
   const want = st > 0 ? Math.max(1, WANT[st] - (lowQ() ? 1 : 0)) + extra : (lowQ() ? 1 : AMB);
+  // the escape run moved on a level: one unit of the old mix (js/chaos.js says which) drops back at a time, to make room
+  if (running() && HX.CHAOS && HX.CHAOS.retire) {
+    const old = HX.CHAOS.retire(units, units.length >= want - 1);
+    if (old) { setLeave(old); units.splice(units.indexOf(old), 1); }
+  }
   let moving = 0; for (const c of HX.cars) if (!c.vspot) moving++;        // (parked cars don't count: the endless world has lots)
   if (units.length >= want || moving >= (lowQ() ? 24 : 34) + extra) return;
-  spawnUnit(st > 0 ? (tail() ? 'chase' : 'search') : 'patrol');
+  spawnUnit(st > 0 ? (tail() ? 'chase' : 'search') : 'patrol', units);
 }
 function setLeave(c){
   const ai = c.ai;
@@ -502,7 +509,9 @@ function losTo(c, x, z, dt){
 function assignRoles(){
   const G = HX.G, st = G.stars, tc = S.focusCar;
   if (!tc) return;
-  const list = polCars().filter(c => !c.wreck && c.ai.mode === 'chase').sort((a, b) => hyp(a.pos.x - tc.pos.x, a.pos.z - tc.pos.z) - hyp(b.pos.x - tc.pos.x, b.pos.z - tc.pos.z));
+  // the heavy units have one job each: a SWAT truck rams, a tank (js/chaos.js aims its gun) just comes at you
+  for (const c of polCars()) { const k = c.v && c.v.vtype, r = k === 'swat' ? 'ram' : k === 'tank' ? 'tank' : null; if (r && c.ai.role !== r) { c.ai.role = r; c.ai.pit = null; } }
+  const list = polCars().filter(c => !c.wreck && c.ai.mode === 'chase' && !(c.v && (c.v.vtype === 'swat' || c.v.vtype === 'tank'))).sort((a, b) => hyp(a.pos.x - tc.pos.x, a.pos.z - tc.pos.z) - hyp(b.pos.x - tc.pos.x, b.pos.z - tc.pos.z));
   list.forEach((c, i) => {
     let r = 'chase';
     // 3 stars (a robbery): the lead car PITs now and then, one cuts you off; 4+: rams, a second interceptor, more PITs
@@ -751,7 +760,9 @@ function placeBlock(strip){
   for (const s of [-1, 1]) {
     // nose-in towards the centre line, turned a little towards the oncoming crew: a narrow gap in the middle
     const a = 0.5, fx = -wx * s * Math.cos(a) + L.ux * Math.sin(a), fz = -wz * s * Math.cos(a) + L.uz * Math.sin(a);
-    const c = HX.makeCar('police', cx + wx * s * Math.min(2.9, half * 0.42), cz + wz * s * Math.min(2.9, half * 0.42), Math.atan2(-fx, -fz));
+    // (the escape run's higher levels: SWAT trucks, then the army's jeeps)
+    const lv = running() ? HX.RUN.level : 0, bk = lv >= 8 ? 'police:jeep' : lv >= 6 ? 'police:swat' : 'police';
+    const c = HX.makeCar(bk, cx + wx * s * Math.min(2.9, half * 0.42), cz + wz * s * Math.min(2.9, half * 0.42), Math.atan2(-fx, -fz));
     c.crew = 0; c.siren = true; c.ai = { pol: true, mode: 'block', blk: b.id, t: 0 }; tune(c);
     b.cars.push(c);
   }

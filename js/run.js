@@ -4,7 +4,8 @@
  * you can while it gets crazier. Points every second (more the higher the level), and for driving like a maniac:
  * near misses at speed, smashing street furniture, big crashes, cop cars wrecked (chained into combos). The score
  * climbs through ten wanted levels (js/police.js turns them into stars, more units, the helicopter, roadblocks and
- * spikes, then more and faster cars); a run ends busted or with everyone down. The best is kept in the browser.
+ * spikes; js/chaos.js brings SWAT, special forces, the army, tanks, a gunship and airstrikes); a run ends busted or
+ * with everyone down. The best is kept in the browser.
  * HX.RUN: { active, level, score, t, hud(), summary(), start(), stop() }.
  */
 (function () {
@@ -12,7 +13,11 @@
 let HX = null;
 const LV = [0, 80, 200, 380, 620, 950, 1400, 2000, 2800, 3900];        // score to reach each level
 const PPS = [2, 3, 5, 7, 10, 13, 17, 22, 28, 40];                       // points a second at each level
-const NAMES = ['Patrol cars', 'Backup', 'The helicopter', 'Roadblocks', 'Spike strips', 'Everyone', 'Faster cars', 'No let-up', 'Out of control', 'Total chaos'];
+const NAMES = ['Patrol cars', 'Backup', 'The helicopter', 'Roadblocks', 'Spike strips', 'SWAT', 'Special forces', 'The army', 'Tanks and gunships', 'Total war'];
+const SUBS = ['Patrol cars', 'Backup', 'The helicopter', 'Roadblocks', 'Spike strips', 'SWAT: armoured trucks that ram', 'Special forces: black SUVs, and they shoot',
+  'The army: jeeps with guns, mines on the road', 'Tanks and a gunship: shells and rockets', 'Total war: airstrikes. Good luck'];
+// wrecking the heavier units is worth more
+const WRECK = { swat: [250, 'SWAT truck wrecked'], suv: [200, 'Special forces down'], jeep: [200, 'Army jeep wrecked'], tank: [600, 'Tank destroyed!'] };
 const BEST = 'bogo-escape-best';
 const R = { active: false, t: 0, score: 0, scoreF: 0, level: 1, best: 0, newBest: false, wrecked: 0, smashed: 0, near: 0, crashes: 0, combo: 0, comboT: 0, nearCd: new Map(), wreckSeen: new Set(), pops: [], el: null };
 const fmt = (n) => Math.round(n).toLocaleString('en-US');
@@ -46,7 +51,7 @@ function stop(){
 }
 function levelUp(lv){
   R.level = lv;
-  for (const p of local()) { try { HX.toastFor(p, 'Wanted level ' + lv, NAMES[lv - 1]); } catch (e) { /* nothing */ } }
+  for (const p of local()) { try { HX.toastFor(p, 'Wanted level ' + lv, SUBS[lv - 1]); } catch (e) { /* nothing */ } }
   try { if (HX.sfx && HX.sfx.wave) HX.sfx.wave(); } catch (e) { /* nothing */ }
 }
 function tick(dt){
@@ -68,7 +73,7 @@ function tick(dt){
   }
   for (const [k, t] of R.nearCd) if (R.t - t > 4) R.nearCd.delete(k);
   // cop cars wrecked
-  for (const o of HX.cars) if (o.wreck && (o.kind === 'police' || o.kind === 'patrol' || o.svc === 'police') && !R.wreckSeen.has(o.id)) { R.wreckSeen.add(o.id); R.wrecked++; award(150, 'Cop car wrecked', o.pos); }
+  for (const o of HX.cars) if (o.wreck && (o.kind === 'police' || o.kind === 'patrol' || o.svc === 'police') && !R.wreckSeen.has(o.id)) { R.wreckSeen.add(o.id); R.wrecked++; const w = WRECK[o.v && o.v.vtype] || [150, 'Cop car wrecked']; award(w[0], w[1], o.pos); }
   R.score = Math.round(R.scoreF);
   let lv = 1; for (let k = 0; k < LV.length; k++) if (R.score >= LV[k]) lv = k + 1;
   if (lv > R.level) levelUp(lv);
@@ -93,7 +98,7 @@ window.HeistRun = {
     el.style.cssText = 'position:fixed;left:50%;top:62px;transform:translateX(-50%);pointer-events:none;z-index:30;text-align:center;font:800 17px/1.35 system-ui,sans-serif;color:#ffe08a;text-shadow:0 2px 0 #1b1408,0 0 8px rgba(0,0,0,.6);display:none';
     document.body.appendChild(el); R.el = el;
     HX.RUN = {
-      get active(){ return R.active; }, get level(){ return R.level; }, get score(){ return R.score; }, get t(){ return R.t; }, LV, NAMES,
+      get active(){ return R.active; }, get level(){ return R.level; }, get score(){ return R.score; }, get t(){ return R.t; }, LV, NAMES, SUBS,
       hud: hudText, start, stop, award,
       summary: () => ({ score: R.score, best: R.best, newBest: R.newBest, t: R.t, level: R.level, wrecked: R.wrecked, smashed: R.smashed, near: R.near, crashes: R.crashes }),
       debugAdd(n){ R.scoreF += n; }

@@ -123,6 +123,19 @@ function makeAtlas(variant, plate){
     x.fillStyle = '#2a3a5a'; x.font = 'italic 13px system-ui, sans-serif'; x.fillText('Acorn City Rescue', 86, 134); x.textAlign = 'center';
     x.fillStyle = '#ffffff'; x.fillRect(0, 192, 128, 64); x.fillStyle = '#d8342a'; x.font = 'bold 20px system-ui, sans-serif';
     x.save(); x.translate(64, 224); x.scale(-1, 1); x.fillText('AMBULANCE', 0, 0); x.restore();
+  } else if (variant === 'swat') {
+    // SWAT down the sides (R_B), a badge (R_C)
+    x.fillStyle = '#1a1c22'; x.fillRect(0, 64, 256, 64);
+    x.fillStyle = '#f2f2ee'; x.font = 'bold 50px system-ui, sans-serif'; x.fillText('SWAT', 128, 100);
+    x.fillStyle = '#1a1c22'; x.fillRect(0, 128, 128, 128);
+    x.fillStyle = '#c9ccd3'; x.beginPath(); x.moveTo(64, 140); x.lineTo(112, 158); x.lineTo(104, 214); x.lineTo(64, 244); x.lineTo(24, 214); x.lineTo(16, 158); x.closePath(); x.fill();
+    x.fillStyle = '#1a1c22'; x.font = 'bold 26px system-ui, sans-serif'; x.fillText('S', 64, 196);
+  } else if (variant === 'jeep' || variant === 'tank') {
+    // the army's white star in a ring (R_C) and a stencilled number (R_B)
+    x.fillStyle = '#5d6b36'; x.fillRect(0, 64, 256, 64); x.fillRect(0, 128, 128, 128);
+    x.strokeStyle = '#e8e4d0'; x.lineWidth = 7; x.beginPath(); x.arc(64, 192, 52, 0, TAU); x.stroke();
+    x.fillStyle = '#e8e4d0'; drawStar(x, 64, 194, 46, 18); x.fill();
+    x.font = 'bold 34px monospace'; x.fillText(variant === 'tank' ? 'B-' + Math.floor(rnd(11, 99)) : 'USA ' + Math.floor(rnd(100, 999)), 128, 98);
   } else if (variant === 'tow') {
     // Hazel's Towing on the doors: a hazelnut, the name, the number
     x.fillStyle = '#e8a41c'; x.fillRect(0, 64, 256, 64);
@@ -314,6 +327,11 @@ const PAL = {
   // the services (js/events.js sends them): Acorn Ambulance, Hazel's Towing (a flatbed)
   ambulance: [{ body: 0xf6f6f2, trim: 0xd8342a, rim: 0xc8ccd2 }],
   tow: [{ body: 0xe8a41c, bed: 0x3a3c40, rim: 0xd8d8d4 }],
+  // the escape run's heavier units (js/chaos.js): SWAT, special forces, the army
+  swat: [{ body: 0x22252c, trim: 0x3a3f4a, rim: 0x2a2c30 }],
+  suv: [{ body: 0x141619, trim: 0x141619, rim: 0x2a2c30 }],
+  jeep: [{ body: 0x5d6b36, trim: 0x3e4a26, rim: 0x3a3c30 }],
+  tank: [{ body: 0x5d6b36, trim: 0x3e4a26, rim: 0x2a2c24 }],
   sportbike: [[0xd8342a, 0xf4f1ea], [0x2a6ad8, 0xf4f1ea], [0x8fd13a, 0x1b1c20], [0x1b1c20, 0xe8862e]].map(([b, t]) => ({ body: b, trim: t, rim: 0x2a2c30 })),
   scooter: [0x9fe3c8, 0xffd6e4, 0xf2c14e, 0x5bbad6, 0xf3efe4].map(b => ({ body: b, trim: 0xf3efe4, rim: 0xd8d8d4 })),
   chopper: [[0x1b1c20, 0xe8b84a], [0x7a1e18, 0xe8b84a], [0x2f527e, 0xf4f1ea]].map(([b, t]) => ({ body: b, trim: t, rim: 0xc8ccd2 })),
@@ -325,6 +343,7 @@ const PAL = {
 };
 const TRAFFIC = [['sedan', 28], ['hatch', 20], ['taxi', 13], ['van', 12], ['pickup', 15], ['sports', 8], ['truck', 6], ['icecream', 3], ['bus', 3]];
 const BIKES = { sport: 'sportbike', scooter: 'scooter', chopper: 'chopper' };
+const UNITS = new Set(['swat', 'suv', 'jeep', 'tank']);          // 'police:swat' and so on (js/chaos.js)
 const isBikeV = (v) => v === 'sportbike' || v === 'scooter' || v === 'chopper' || v === 'pbike';
 function pickBike(){ const r = Math.random(); return r < 0.45 ? 'sportbike' : r < 0.8 ? 'scooter' : 'chopper'; }
 function pickVariant(){ let t = 0; for (const v of TRAFFIC) t += v[1]; let r = Math.random() * t; for (const v of TRAFFIC) { r -= v[1]; if (r <= 0) return v[0]; } return 'sedan'; }
@@ -479,7 +498,7 @@ function closedBody(B, o, pal){
   B.paint.add(profile(hullPts(o.top, o.wz, o.ar, o.ay, 0.3), W, 0.08, 2), pal.body);
   const c = o.cab, cw = c.w || 1.7;
   // greenhouse in glass
-  B.glass.add(profile([[c.zf, c.yb], [c.zft, c.yt], [c.zrt, c.yt], [c.zr, c.yb]], cw, 0.04, 1), 0x2b3d52);
+  B.glass.add(profile([[c.zf, c.yb], [c.zft, c.yt], [c.zrt, c.yt], [c.zr, c.yb]], cw, 0.04, 1), o.glassHex || 0x2b3d52);
   // roof
   B.paint.add(profile([[c.zft - 0.04, c.yt - 0.03], [c.zft + 0.08, c.yt + 0.07], [c.zrt - 0.06, c.yt + 0.07], [c.zrt + 0.05, c.yt - 0.03]], cw + 0.08, 0.035, 1), o.roof || pal.body);
   // pillars
@@ -860,6 +879,163 @@ function buildTow(pal){
   return B;
 }
 
+// ---------------------------------------------------------------- the escape run's heavier units (js/chaos.js)
+// a turret (the jeep's gun, the tank's turret and cannon): its own layer, a mesh that turns (v.turret), muzzle in its space
+function turretLayer(B, pos, muzzle){ B.turret = new Layer(false); B.info.turret = { pos, muzzle }; return B.turret; }
+
+// SWAT: an armoured box truck, black, a ram on the nose, slit windows, SWAT down the sides
+function buildSwat(pal){
+  const B = newB(), I = B.info, W = 2.3, wz = [-1.75, 1.75], ar = 0.56, ay = 0.5;
+  I.wheels = [[-1.05, 0.5, -1.75], [1.05, 0.5, -1.75], [-1.05, 0.5, 1.75], [1.05, 0.5, 1.75]];
+  I.wheelScale = 1.32; I.wheelWide = 1.3; I.dims = [2.95, 1.16]; I.width = W;
+  I.seats = [[-0.5, 1.28, -1.55], [0.5, 1.28, -1.55]]; I.exitW = 2.7; I.reach = 4.6; I.exhaust = [0.8, 0.4, 2.9];
+  const top = [[-2.72, 0.45], [-2.78, 0.85], [-2.7, 1.28], [-2.35, 1.42], [-1.78, 1.5], [-1.36, 2.42], [-1.16, 2.56], [2.7, 2.58], [2.8, 2.44], [2.82, 0.85], [2.76, 0.45]];
+  B.paint.add(profile(hullPts(top, wz, ar, ay, 0.42), W, 0.1, 2), pal.body);
+  for (const z of wz) archTrim(B, z, ay, ar, W, 0x15161a);
+  // the windscreen behind two armour bars; slit windows; the doors' gun ports
+  B.glass.add(beam(0, -1.74, 1.54, -1.37, 2.36, 2.02, 0.04).translate(0, 0, -0.03), 0x1a2430);
+  for (const y of [1.82, 2.1]) B.matte.add(xf(box(2.08, 0.06, 0.06), 0, y, -1.62 + (y - 1.82) * 0.45), 0x101114);
+  for (const s of [-1, 1]) {
+    B.glass.add(xf(box(0.03, 0.26, 0.74), s * (W / 2 + 0.012), 2.02, -0.95), 0x1a2430);
+    B.paint.add(xf(quad(2.7, 0.68), s * (W / 2 + 0.016), 1.62, 0.95, 0, s * Math.PI / 2, 0), 0xffffff, uvRect(R_B));
+    for (const z of [0.1, 1.8]) B.matte.add(xf(box(0.03, 0.16, 0.22), s * (W / 2 + 0.016), 2.15, z), 0x0c0d10);
+    B.chrome.add(xf(box(0.04, 0.06, 5.2), s * (W / 2 + 0.02), 0.95, 0.05), 0x50545c);          // a rub strip
+    for (const z of [-1.1, 0.5, 2.2]) B.matte.add(xf(box(0.05, 0.05, 0.05), s * (W / 2 + 0.03), 2.4, z), 0x50545c);  // rivets
+  }
+  // the badge on the nose, the rear doors
+  B.paint.add(xf(quad(0.6, 0.6), 0, 1.15, -2.86, 0, Math.PI, 0), 0xffffff, uvRect(R_C));
+  B.matte.add(xf(box(0.02, 1.9, 0.02), 0, 1.45, 2.83), LINE);
+  for (const s of [-1, 1]) B.glass.add(xf(box(0.5, 0.26, 0.02), s * 0.5, 2.0, 2.83), 0x1a2430);
+  // the ram: a heavy black frame on the nose
+  tag('bumperF', () => {
+    B.matte.add(xf(sbox(2.3, 0.42, 0.3, 0.06), 0, 0.72, -2.98), 0x101114);
+    for (const s of [-1, 0, 1]) B.matte.add(xf(box(0.14, 0.62, 0.14), s * 0.78, 1.0, -3.0), 0x101114);
+    B.matte.add(xf(box(1.8, 0.1, 0.1), 0, 1.3, -3.0), 0x101114);
+  });
+  tag('bumperR', () => B.matte.add(xf(sbox(2.3, 0.26, 0.22, 0.05), 0, 0.62, 2.86), 0x2a2c30));
+  I.head = [[-0.78, 1.05], [0.78, 1.05]];
+  for (const h of I.head) tag('head' + sideOf(h[0]), () => { B.head.add(xf(sbox(0.34, 0.2, 0.06, 0.03), h[0], h[1], -2.8)); B.matte.add(xf(sbox(0.42, 0.28, 0.04, 0.02), h[0], h[1], -2.77), 0x101114); });
+  I.tail = [[-1.0, 1.0], [1.0, 1.0]];
+  for (const t of I.tail) tag('tail' + sideOf(t[0]), () => { B.tail.add(xf(sbox(0.18, 0.3, 0.05, 0.02), t[0], t[1], 2.83)); B.rev.add(xf(sbox(0.1, 0.12, 0.04, 0.02), t[0] - Math.sign(t[0]) * 0.18, t[1] - 0.1, 2.83)); });
+  // a light bar over the cab, flashers in the grille and at the back
+  tag('lightbar', () => {
+    B.matte.add(xf(sbox(1.7, 0.08, 0.36, 0.03), 0, 2.62, -0.9), 0x101114);
+    B.red.add(xf(sbox(0.76, 0.16, 0.32, 0.05), -0.42, 2.72, -0.9));
+    B.blue.add(xf(sbox(0.76, 0.16, 0.32, 0.05), 0.42, 2.72, -0.9));
+  });
+  for (const sx of [-1, 1]) { (sx < 0 ? B.red : B.blue).add(xf(sbox(0.2, 0.1, 0.05, 0.02), sx * 0.35, 1.32, -2.83)); (sx < 0 ? B.red : B.blue).add(xf(sbox(0.2, 0.14, 0.06, 0.02), sx * 0.9, 2.45, 2.84)); }
+  mirrors(B, -1.6, 1.85, 2.32, 0x101114);
+  plates(B, -3.16, 0.72, 2.98, 0.62);
+  headGlow(B, I.head, -2.84, true);
+  tailGlow(B, I.tail, 2.86);
+  return B;
+}
+
+// special forces: a long black SUV, dark glass, a push bar, lights hidden in the grille and the rear window
+function buildSuv(pal){
+  const B = newB(), I = B.info, wz = [-1.48, 1.48], ar = 0.5, ay = 0.43, W = 2.08;
+  I.wheels = [[-0.98, 0.43, -1.48], [0.98, 0.43, -1.48], [-0.98, 0.43, 1.48], [0.98, 0.43, 1.48]];
+  I.wheelScale = 1.12; I.wheelWide = 1.12; I.dims = [2.48, 1.06];
+  const top = [[-2.36, 0.4], [-2.44, 0.68], [-2.38, 1.0], [-2.0, 1.12], [-1.0, 1.2], [2.3, 1.22], [2.42, 1.02], [2.46, 0.68], [2.38, 0.4]];
+  closedBody(B, { top, wz, ar, ay, w: W, cab: { zf: -0.98, yb: 1.2, zft: -0.32, yt: 1.96, zrt: 2.2, zr: 2.36, bz: 0.55, w: 1.88, cp: 0.2 }, glassHex: 0x0e1217, archHex: 0x101114, beltHex: 0x2a2c30 }, pal);
+  noseTail(B, I, { zf: -2.42, zr: 2.42, head: [[-0.7, 0.88], [0.7, 0.88]], hw: 0.38, hh: 0.14, tail: [[-0.88, 1.06], [0.88, 1.06]], tw: 0.16, th: 0.4, plateY: 0.72, gy: 0.74, gw: 1.0, gh: 0.32, bumper: 0x16181b, bw: 2.1 });
+  mirrors(B, -0.86, 1.32, 1.96, pal.body);
+  hood(B, -1.96, 1.125, -1.04, 1.2, 1.8, pal.body);
+  handles(B, [-0.2, 0.9], 1.08, W);
+  seams(B, [-0.96, 0.54, 1.6], 0.4, 1.2, W);
+  // roof rails, a push bar, the hidden lights
+  for (const s of [-1, 1]) B.matte.add(xf(box(0.06, 0.07, 2.5), s * 0.82, 2.04, 0.95), 0x2a2c30);
+  tag('bumperF', () => {
+    for (const s of [-1, 1]) B.matte.add(xf(box(0.08, 0.56, 0.08), s * 0.5, 0.74, -2.66), 0x0e0f12);
+    B.matte.add(xf(box(1.2, 0.08, 0.08), 0, 1.0, -2.66), 0x0e0f12);
+    B.matte.add(xf(box(1.2, 0.08, 0.08), 0, 0.56, -2.66), 0x0e0f12);
+  });
+  for (const sx of [-1, 1]) { (sx < 0 ? B.red : B.blue).add(xf(sbox(0.22, 0.08, 0.05, 0.02), sx * 0.24, 0.84, -2.45)); (sx < 0 ? B.red : B.blue).add(xf(sbox(0.3, 0.07, 0.04, 0.02), sx * 0.3, 1.86, 2.3)); }
+  headGlow(B, I.head, -2.46, true);
+  tailGlow(B, I.tail, 2.46);
+  return B;
+}
+
+// the army's jeep: open top, a roll bar, a spare wheel, the star on the bonnet and a machine gun on a post that turns
+function buildJeep(pal){
+  const B = newB(), I = B.info, W = 2.1, wz = [-1.36, 1.36], ar = 0.52, ay = 0.46;
+  I.wheels = [[-0.98, 0.46, -1.36], [0.98, 0.46, -1.36], [-0.98, 0.46, 1.36], [0.98, 0.46, 1.36]];
+  I.wheelScale = 1.22; I.wheelWide = 1.25; I.dims = [2.32, 1.1]; I.glassClear = true;
+  const top = [[-2.2, 0.44], [-2.26, 0.74], [-2.2, 1.12], [-1.02, 1.18], [-0.9, 1.02], [2.14, 1.02], [2.22, 0.74], [2.16, 0.44]];
+  B.paint.add(profile(hullPts(top, wz, ar, ay, 0.4), W, 0.06, 1), pal.body);
+  for (const z of wz) { archTrim(B, z, ay, ar, W, pal.trim); for (const s of [-1, 1]) B.paint.add(xf(box(0.3, 0.05, 1.3), s * (W / 2 + 0.1), ay + ar + 0.08, z), pal.body); }
+  // the bonnet star, the windscreen frame (folded up), seats, the roll bar
+  B.paint.add(xf(quad(0.8, 0.8), 0, 1.2, -1.6, -Math.PI / 2, 0, 0), 0xffffff, uvRect(R_C));
+  for (const s of [-1, 1]) B.paint.add(xf(quad(0.9, 0.22), s * (W / 2 + 0.012), 0.78, 0.6, 0, s * Math.PI / 2, 0), 0xffffff, uvRect(R_B));
+  B.matte.add(xf(box(1.9, 0.06, 0.06), 0, 1.66, -0.96), pal.trim);
+  for (const s of [-1, 1]) B.matte.add(xf(box(0.06, 0.62, 0.06), s * 0.92, 1.36, -0.96), pal.trim);
+  B.glass.add(xf(box(1.78, 0.5, 0.02), 0, 1.38, -0.95), 0xcfe6f2);
+  B.matte.add(xf(box(1.86, 0.04, 1.9), 0, 1.04, 0.55), 0x2a2c24);
+  for (const s of [-1, 1]) { B.matte.add(xf(sbox(0.62, 0.14, 0.6, 0.04), s * 0.45, 1.12, -0.35), 0x3a3a2c); B.matte.add(xf(sbox(0.62, 0.6, 0.14, 0.05), s * 0.45, 1.42, -0.02, 0.12, 0, 0), 0x3a3a2c); }
+  for (const s of [-1, 1]) { B.matte.add(xf(box(0.07, 1.0, 0.07), s * 0.95, 1.5, 1.6), 0x2a2c24); B.matte.add(beam(s * 0.95, 1.6, 2.0, 0.6, 1.9, 0.07, 0.07), 0x2a2c24); }
+  B.matte.add(xf(box(1.95, 0.07, 0.07), 0, 2.0, 1.6), 0x2a2c24);
+  // grille slots, round lamps, the spare wheel, jerry cans
+  B.matte.add(xf(box(1.2, 0.5, 0.05), 0, 0.82, -2.22), 0x2a2c24);
+  for (let i = 0; i < 7; i++) B.matte.add(xf(box(0.06, 0.4, 0.04), -0.48 + i * 0.16, 0.82, -2.25), 0x15160f);
+  I.head = [[-0.72, 0.86], [0.72, 0.86]];
+  for (const h of I.head) tag('head' + sideOf(h[0]), () => { B.head.add(xf(cyl(0.13, 0.13, 0.08, 12), h[0], h[1], -2.24, Math.PI / 2, 0, 0)); B.matte.add(xf(new T.TorusGeometry(0.14, 0.03, 4, 12), h[0], h[1], -2.27), 0x2a2c24); });
+  I.tail = [[-0.9, 0.78], [0.9, 0.78]];
+  for (const t of I.tail) tag('tail' + sideOf(t[0]), () => { B.tail.add(xf(sbox(0.14, 0.14, 0.05, 0.02), t[0], t[1], 2.2)); });
+  tag('spare', () => { B.matte.add(xf(cyl(0.42, 0.42, 0.26, 14), 0, 1.0, 2.38, Math.PI / 2, 0, 0), TIRE); B.matte.add(xf(cyl(0.22, 0.22, 0.28, 10), 0, 1.0, 2.38, Math.PI / 2, 0, 0), pal.trim); });
+  for (const s of [-1, 1]) B.paint.add(xf(sbox(0.18, 0.42, 0.3, 0.03), s * 0.72, 0.9, 2.3), pal.trim);
+  tag('bumperF', () => B.matte.add(xf(box(2.2, 0.16, 0.16), 0, 0.5, -2.3), 0x2a2c24));
+  tag('bumperR', () => B.matte.add(xf(box(2.0, 0.14, 0.14), 0, 0.5, 2.25), 0x2a2c24));
+  // the gun: a post, the gun, a box of ammunition, a little shield (turns as one)
+  const T2 = turretLayer(B, [0, 1.04, 0.62], [0, 1.08, -1.45]);
+  T2.add(xf(cyl(0.06, 0.08, 0.9, 8), 0, 0.45, 0), 0x2a2c24);
+  T2.add(xf(box(0.18, 0.2, 0.9), 0, 1.02, -0.15), 0x1c1d18);
+  T2.add(xf(cyl(0.035, 0.035, 0.9, 6), 0, 1.08, -0.95, Math.PI / 2, 0, 0), 0x1c1d18);
+  T2.add(xf(box(0.16, 0.18, 0.26), 0.2, 0.96, -0.05), 0x4a5530);
+  T2.add(xf(box(0.8, 0.5, 0.05), 0, 1.12, -0.55), pal.body);
+  T2.add(xf(box(0.04, 0.22, 0.04), 0, 0.84, 0.3), 0x1c1d18);
+  headGlow(B, I.head, -2.28, true);
+  tailGlow(B, I.tail, 2.24);
+  return B;
+}
+
+// a tank: tracks with road wheels, a sloped hull, a turret with a long gun (v.turret) and the star
+function buildTank(pal){
+  const B = newB(), I = B.info, HW = 1.15;
+  I.wheels = [[-1.38, 0.45, -1.8], [1.38, 0.45, -1.8], [-1.38, 0.45, 1.8], [1.38, 0.45, 1.8]];         // hidden in the tracks
+  I.dims = [3.45, 1.72]; I.width = 3.4; I.seats = [[-0.45, 2.55, 0.9], [0.45, 2.55, 0.9]]; I.exitW = 3.5; I.reach = 5.2; I.exhaust = [0.7, 1.3, 3.4];
+  B.paint.add(profile([[-3.25, 0.6], [-3.4, 0.95], [-2.5, 1.48], [3.1, 1.5], [3.32, 1.15], [3.22, 0.6]], HW * 2, 0.06, 1), pal.body);
+  for (const s of [-1, 1]) {
+    B.matte.add(xf(sbox(0.62, 0.96, 6.7, 0.18), s * 1.38, 0.55, 0), 0x26271f);                  // the track
+    for (let i = 0; i < 6; i++) B.matte.add(xf(cyl(0.34, 0.34, 0.12, 12), s * 1.72, 0.48, -2.5 + i, 0, 0, Math.PI / 2), 0x3a3c32);
+    for (let i = 0; i < 6; i++) B.matte.add(xf(cyl(0.12, 0.12, 0.14, 8), s * 1.74, 0.48, -2.5 + i, 0, 0, Math.PI / 2), 0x55584a);
+    for (const z of [-3.15, 3.15]) B.matte.add(xf(cyl(0.3, 0.3, 0.14, 10), s * 1.72, 0.66, z, 0, 0, Math.PI / 2), 0x3a3c32);
+    for (let i = 0; i < 34; i++) B.matte.add(xf(box(0.66, 0.04, 0.08), s * 1.38, 1.04, -3.25 + i * 0.197), 0x1a1b15);      // track links
+    B.paint.add(xf(box(0.8, 0.08, 6.9), s * 1.4, 1.12, 0), pal.body);                                // the fender
+    B.paint.add(xf(box(0.04, 0.34, 6.4), s * 1.8, 0.94, 0), pal.trim);                                // the side skirt
+    B.paint.add(xf(quad(0.75, 0.75), s * (HW + 0.02), 1.18, 1.4, 0, s * Math.PI / 2, 0), 0xffffff, uvRect(R_C));
+    B.matte.add(xf(box(0.3, 0.3, 0.7), s * 0.7, 1.66, 2.6), 0x3a3c32);                               // stowage boxes
+  }
+  I.head = [[-0.85, 1.25], [0.85, 1.25]];
+  for (const h of I.head) tag('head' + sideOf(h[0]), () => { B.head.add(xf(sbox(0.2, 0.14, 0.06, 0.02), h[0], h[1], -2.95)); B.matte.add(xf(box(0.28, 0.06, 0.2), h[0], h[1] + 0.1, -2.92), 0x26271f); });
+  I.tail = [[-0.95, 1.2], [0.95, 1.2]];
+  for (const t of I.tail) tag('tail' + sideOf(t[0]), () => B.tail.add(xf(sbox(0.14, 0.12, 0.05, 0.02), t[0], t[1], 3.3)));
+  B.matte.add(xf(box(1.6, 0.06, 0.9), 0, 1.53, 2.6), 0x1a1b15);                                     // the engine grille
+  // the turret
+  const T2 = turretLayer(B, [0, 1.5, 0.35], [0, 0.55, -5.1]);
+  T2.add(profile([[-1.55, 0.0], [-1.6, 0.35], [-1.2, 0.8], [1.35, 0.82], [1.6, 0.5], [1.55, 0.0]], 2.3, 0.08, 1), pal.body);
+  T2.add(xf(box(0.9, 0.7, 0.4), 0, 0.5, -1.55), pal.trim);                                          // the mantlet
+  T2.add(xf(cyl(0.12, 0.15, 3.4, 10), 0, 0.55, -3.3, Math.PI / 2, 0, 0), pal.trim);                // the gun
+  T2.add(xf(cyl(0.17, 0.17, 0.5, 10), 0, 0.55, -4.85, Math.PI / 2, 0, 0), 0x2f3523);               // the muzzle brake
+  T2.add(xf(cyl(0.32, 0.36, 0.3, 12), 0.5, 0.96, 0.4), pal.body);                                    // the cupola
+  T2.add(xf(cyl(0.3, 0.3, 0.06, 12), 0.5, 1.13, 0.4), 0x2f3523);
+  T2.add(xf(cyl(0.012, 0.012, 2.2, 4), -0.8, 1.9, 1.1), 0x1a1b15);                                    // the aerial
+  T2.add(xf(box(2.5, 0.42, 0.6), 0, 0.42, 1.55), pal.trim);                                          // the bustle
+  for (const s of [-1, 1]) T2.add(xf(box(0.2, 0.2, 0.5), s * 1.2, 0.52, -0.9), 0x2f3523);           // smoke launchers
+  headGlow(B, I.head, -3.0, true);
+  tailGlow(B, I.tail, 3.32);
+  return B;
+}
+
 // an Acorn Transit bus: long, boxy, a band of windows, the route sign, an ad down the side
 function buildBus(pal){
   const B = newB(), I = B.info, W = 2.5, ay = 0.5, ar = 0.6;
@@ -1024,6 +1200,10 @@ function template(variant, pi){
   else if (variant === 'hatch') B = buildHatch(pal);
   else if (variant === 'van' || variant === 'icecream' || variant === 'ambulance') B = buildVan(pal, variant);
   else if (variant === 'tow') B = buildTow(pal);
+  else if (variant === 'swat') B = buildSwat(pal);
+  else if (variant === 'suv') B = buildSuv(pal);
+  else if (variant === 'jeep') B = buildJeep(pal);
+  else if (variant === 'tank') B = buildTank(pal);
   else if (variant === 'sports') B = buildSports(pal);
   else if (variant === 'racer') B = buildRacer(pal);
   else if (variant === 'truck') B = buildTruck(pal);
@@ -1049,10 +1229,11 @@ function template(variant, pi){
     tpl.parts[n] = P;
   }
   tpl.wheel = wheelGeo(pal.rim, B.info.wheelWhite);
+  if (B.turret) tpl.turret = mergeLayer(B.turret);
   TPL.set(key, tpl);
   return tpl;
 }
-const HP = { truck: 420, bus: 620, tow: 420, ambulance: 240, van: 200, pickup: 220, icecream: 220, sports: 150, hatch: 140, sportbike: 90, scooter: 60, chopper: 110, pbike: 120 };
+const HP = { swat: 900, suv: 420, jeep: 520, tank: 4200, truck: 420, bus: 620, tow: 420, ambulance: 240, van: 200, pickup: 220, icecream: 220, sports: 150, hatch: 140, sportbike: 90, scooter: 60, chopper: 110, pbike: 120 };
 // a hash of a vertex's original position: coincident vertices crumple together (no cracks between faces)
 const vhash = (x, y, z) => { const s = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453; return s - Math.floor(s); };
 
@@ -1064,16 +1245,16 @@ function build(kind, HX){
   const bits = String(kind || 'traffic').split(':'), base = bits[0];
   let variant;
   if (base === 'getaway') variant = 'getaway';
-  else if (base === 'police') variant = bits[1] === 'bike' ? 'pbike' : 'police';
+  else if (base === 'police') variant = bits[1] === 'bike' ? 'pbike' : UNITS.has(bits[1]) ? bits[1] : 'police';
   else if (base === 'bike') variant = BIKES[bits[1]] || (isBikeV(bits[1]) ? bits[1] : pickBike());
   else variant = PAL[bits[1]] && !isBikeV(bits[1]) && bits[1] !== 'getaway' && bits[1] !== 'police' ? bits[1] : pickVariant();
   let pi = bits[2] !== undefined ? parseInt(bits[2], 10) : NaN;
   if (!(pi >= 0 && pi < PAL[variant].length)) pi = Math.floor(Math.random() * PAL[variant].length);
   const bikeName = Object.keys(BIKES).find(k => BIKES[k] === variant) || variant;
-  const model = base === 'getaway' ? 'getaway' : base === 'police' ? (variant === 'pbike' ? 'police:bike' : 'police') : base + ':' + (base === 'bike' ? bikeName : variant) + ':' + pi;
+  const model = base === 'getaway' ? 'getaway' : base === 'police' ? (variant === 'pbike' ? 'police:bike' : variant === 'police' ? 'police' : 'police:' + variant) : base + ':' + (base === 'bike' ? bikeName : variant) + ':' + pi;
   const tpl = template(variant, pi), I = tpl.info, G = tpl.geo, isBike = !!I.bike;
   const group = new T.Group(), body = new T.Group(); group.add(body);
-  const plate = variant === 'getaway' ? 'NUT JOB' : variant === 'police' || variant === 'pbike' ? 'PD ' + Math.floor(rnd(10, 99)) : variant === 'racer' ? (() => { const q = PAL.racer[pi]; return q.num + '|' + q.sp + '|#' + q.stripe.toString(16).padStart(6, '0'); })() : randPlate();
+  const plate = variant === 'getaway' ? 'NUT JOB' : variant === 'police' || variant === 'pbike' || variant === 'swat' || variant === 'suv' ? 'PD ' + Math.floor(rnd(10, 99)) : variant === 'racer' ? (() => { const q = PAL.racer[pi]; return q.num + '|' + q.sp + '|#' + q.stripe.toString(16).padStart(6, '0'); })() : randPlate();
   const atlas = makeAtlas(variant, plate);
   const paint = new T.MeshStandardMaterial({ map: atlas, vertexColors: true, roughness: variant === 'van' || variant === 'truck' || variant === 'bus' ? 0.5 : 0.32, metalness: 0.12, flatShading: true, envMap: S.env, envMapIntensity: 0.55 });
   const tail = new T.MeshStandardMaterial({ color: new T.Color(0x8a1410).convertSRGBToLinear(), emissive: new T.Color(0xff2a18).convertSRGBToLinear(), emissiveIntensity: 0.35, roughness: 0.3, flatShading: true });
@@ -1101,7 +1282,7 @@ function build(kind, HX){
     for (const [sx, mat] of [[-1, blinkL], [1, blinkR]]) for (const [y, z] of [[hy, bb.min.z + 0.01], [ty, bb.max.z - 0.01]]) { const m = new T.Mesh(lamp, mat); m.position.set(sx * xw, y, z); body.add(m); }
   }
   let red = null, blue = null;
-  if (variant === 'police' || variant === 'pbike' || variant === 'ambulance' || variant === 'tow') {
+  if (variant === 'police' || variant === 'pbike' || variant === 'ambulance' || variant === 'tow' || variant === 'swat' || variant === 'suv') {
     const amb = variant === 'tow';      // (the tow truck's bar is amber both sides)
     red = new T.MeshStandardMaterial({ color: new T.Color(amb ? 0xffb02a : 0xff2a2a).convertSRGBToLinear(), emissive: new T.Color(amb ? 0xff9a10 : 0xff1010).convertSRGBToLinear(), emissiveIntensity: 0.1, roughness: 0.3, flatShading: true });
     blue = new T.MeshStandardMaterial({ color: new T.Color(amb ? 0xffb02a : 0x2a5aff).convertSRGBToLinear(), emissive: new T.Color(amb ? 0xff9a10 : 0x1040ff).convertSRGBToLinear(), emissiveIntensity: 0.1, roughness: 0.3, flatShading: true });
@@ -1297,6 +1478,12 @@ function build(kind, HX){
       }
     }
   }
+  // a turret that turns (the jeep's gun, the tank's): v.turret (a group on the body, yaw in rotation.y), v.muzzle in its space
+  let turret = null;
+  if (tpl.turret) {
+    turret = new T.Group(); turret.position.set(I.turret.pos[0], I.turret.pos[1], I.turret.pos[2]);
+    const m = new T.Mesh(tpl.turret, S.matte); m.castShadow = true; m.receiveShadow = true; turret.add(m); body.add(turret);
+  }
   group.userData.heistCar = { variant, steer: steerM, glow: glowM };
   const V3 = T.Vector3, v = { group, body, wheels, red, blue, update, model, vtype: variant, bike: isBike, dent, detach, smash, wheelOff,
     parts: Object.keys(tpl.parts).map(n => ({ name: n, c: tpl.parts[n].center, light: tpl.parts[n].light, size: tpl.parts[n].size })), gone };
@@ -1306,6 +1493,7 @@ function build(kind, HX){
   if (I.reach) v.reach = I.reach;
   if (isBike) { v.exitW = 1.25; v.reach = 2.6; }
   if (HP[variant]) v.hp = HP[variant];
+  if (turret) { v.turret = turret; v.muzzle = new V3(I.turret.muzzle[0], I.turret.muzzle[1], I.turret.muzzle[2]); }
   return v;
 }
 

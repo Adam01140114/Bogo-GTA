@@ -247,6 +247,7 @@ body.driving.passenger #tReload,body.driving.passenger #tSwap{display:block}
 <script src="js/nature.js"></script>
 <script src="js/wrap.js"></script>
 <script src="js/endless.js"></script>
+<script src="js/chaos.js"></script>
 <script src="js/run.js"></script>
 <script>
 (() => {
@@ -2286,7 +2287,7 @@ function applyWorld(w){
   if (w.al && !G.alarm) { G.alarm = true; sfx.alarm(); HX.fire('alarm'); toastFor(me, 'The alarm is ringing!', 'The cops are on their way'); }
   G.alarm = !!w.al; G.stars = w.sr | 0; G.loseLeft = w.ls; G.vault = +w.va || 0; G.kills = w.ki | 0; G.missionT = +w.mt || 0;
   if (!!G.vaultOpen !== (G.vault >= 1)) { G.vaultOpen = G.vault >= 1; setVault(G.vaultOpen); }
-  (w.bg || []).forEach((b, i) => { G.bags[i] = !!b; bagMeshes[i].visible = !b; });
+  (w.bg || []).forEach((b, i) => { G.bags[i] = !!b; if (bagMeshes[i]) bagMeshes[i].visible = !b; });      // (the endless world has no bank: no bags)
   if (w.cy && w.cy[me.idx] > G.carry[me.idx]) { toastFor(me, '+$' + fmt(BAG_CASH)); sfx.cash(); }
   if (w.cy) G.carry = [w.cy[0] | 0, w.cy[1] | 0];
   // every car: make, move or remove to match (except the one we're driving: ours to move)
@@ -2582,6 +2583,8 @@ function updateCam(p, dt){
   if (camP.y < 0.4) camP.y = 0.4;
   cam.position.copy(camP);
   lookP.copy(camP).add(aimV); cam.lookAt(lookP);
+  // a shake (an explosion nearby: HX.shake from js/chaos.js sets p.shake)
+  if (p.shake > 0.004) { const s = p.shake; cam.position.x += (Math.random() - 0.5) * s; cam.position.y += (Math.random() - 0.5) * s * 0.7; cam.position.z += (Math.random() - 0.5) * s; cam.rotation.z += (Math.random() - 0.5) * s * 0.03; p.shake *= Math.exp(-dt * 6); }
   const fov = 66 + (p.sprinting && !p.car ? 6 : 0) + (p.car ? Math.min(Math.abs(p.car.speed), 30) * 0.25 : 0);
   if (Math.abs(cam.fov - fov) > 0.05) { cam.fov = damp(cam.fov, fov, 5, dt); cam.updateProjectionMatrix(); }
 }
@@ -3186,7 +3189,7 @@ const HX = window.HX = {
   signal: null
 };
 // the endless world (js/endless.js) unless ?classic: the hand-made world's modules sit out
-const MODS = ENDLESS ? ['HeistArt', 'HeistCity', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistEvents', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistEndless', 'HeistRun']
+const MODS = ENDLESS ? ['HeistArt', 'HeistCity', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistEvents', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistChaos', 'HeistEndless', 'HeistRun']
   : ['HeistArt', 'HeistWorld', 'HeistCity', 'HeistInteriors', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistEvents', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistCinema', 'HeistMap', 'HeistRace', 'HeistAir', 'HeistNature', 'HeistWrap'];
 const mod = (name) => (window[name] && typeof window[name] === 'object') ? window[name] : null;
 // call a module's hook if it has one (a broken module must never stop the game)
