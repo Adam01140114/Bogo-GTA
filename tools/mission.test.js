@@ -88,6 +88,10 @@ const BANK = { lot: [70.5, -32], door: [77, -32], teller: [89.3, -34], vault: [9
       r = await ap('walkTo', carAt[0] + rx * 2.2 * sd, carAt[1] + rz * 2.2 * sd, { stop: 1.0 });
       await ap('act'); await H.sleep(900);
     }
+    if (!(await ev(() => !!window.HX.G.players[0].car))) console.log('not in the car yet:', JSON.stringify(await ev((r) => { const HX = window.HX, p = HX.G.players[0], c = HX.G.car;
+      return { p: [+p.pos.x.toFixed(1), +p.pos.z.toFixed(1)], hp: Math.round(p.hp), down: !!p.down, car: [+c.pos.x.toFixed(1), +c.pos.z.toFixed(1)], d: +Math.hypot(c.pos.x - p.pos.x, c.pos.z - p.pos.z).toFixed(1),
+        wreck: !!c.wreck, carHp: Math.round(c.hp), seats: c.seats, near: HX.carNear ? (HX.carNear(p) || {}).id : null, carId: c.id, prompt: (p.hud && p.hud.el.querySelector('.prompt') || {}).textContent || '', stars: HX.G.stars,
+        cops: HX.npcs.filter((n) => !n.dead && Math.hypot(n.pos.x - p.pos.x, n.pos.z - p.pos.z) < 12).length, walk: r }; }, r)));
     await until(() => !!window.HX.G.players[0].car, 5000, 'getting in with the cash');
     await until(() => window.HX.G.step === 'lose', 25000, 'step lose');
     await say('escaping');
