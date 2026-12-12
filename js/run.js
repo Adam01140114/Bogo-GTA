@@ -24,9 +24,10 @@ const fmt = (n) => Math.round(n).toLocaleString('en-US');
 function loadBest(){ try { return +localStorage.getItem(BEST) || 0; } catch (e) { return 0; } }
 function saveBest(v){ try { localStorage.setItem(BEST, String(Math.round(v))); } catch (e) { /* private mode */ } }
 const local = () => HX.G.players.filter((p) => !p.remote && !p.bot);
-// points with a combo: things in quick succession multiply
-function award(pts, label, at){
+// points with a combo: things in quick succession multiply (o.plain: just the points, no combo; o.silent: no pop)
+function award(pts, label, at, o){
   if (!R.active) return;
+  if (o && o.plain) { R.scoreF += pts; if (!o.silent) pop('+' + Math.round(pts) + ' ' + label); return; }
   R.combo = R.comboT > 0 ? Math.min(R.combo + 1, 8) : 1; R.comboT = 3;
   const k = 1 + (R.combo - 1) * 0.5, got = Math.round(pts * k);
   R.scoreF += got;
@@ -99,7 +100,7 @@ window.HeistRun = {
     document.body.appendChild(el); R.el = el;
     HX.RUN = {
       get active(){ return R.active; }, get level(){ return R.level; }, get score(){ return R.score; }, get t(){ return R.t; }, LV, NAMES, SUBS,
-      hud: hudText, start, stop, award,
+      hud: hudText, start, stop, award, pop,
       summary: () => ({ score: R.score, best: R.best, newBest: R.newBest, t: R.t, level: R.level, wrecked: R.wrecked, smashed: R.smashed, near: R.near, crashes: R.crashes }),
       debugAdd(n){ R.scoreF += n; }
     };

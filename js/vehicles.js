@@ -128,7 +128,18 @@ function integrate(c, P, S, thr, hand, dt){
   let wl = -P.w;   // the yaw rate, + = turning right
   const m = S.m, L = S.L, I = S.I;
   const mu = S.mu * (c.gripMul === undefined ? 1 : c.gripMul) * (c.wreck ? 0.6 : 1);
-  const vmax = S.vmax * (c.maxSpdMul === undefined ? 1 : c.maxSpdMul) * (c.hp < c.maxHp * 0.25 ? 0.8 : 1);
+  // in the air (off a ramp or thrown by a blast, js/chaos.js hops()): no grip and no engine; it keeps its way and
+  // turns a little with the stick
+  if ((c.hopY || 0) > 0.25) {
+    const k = Math.exp(-0.06 * dt); P.vx *= k; P.vz *= k;
+    P.w += (-(c.steer || 0) * 0.9 - P.w) * Math.min(1, dt * 2.5);
+    c.h = wrap(c.h + P.w * dt); c.pos.x += P.vx * dt; c.pos.z += P.vz * dt;
+    P.ax = damp(P.ax, 0, 8, dt); P.crashT = Math.max(0, P.crashT - dt); P.skid = 0;
+    return;
+  }
+  // nitro (js/pickups.js sets c.nitroT): a much higher top speed and a big shove
+  const nos = (c.nitroT || 0) > 0 && !c.wreck;
+  const vmax = S.vmax * (c.maxSpdMul === undefined ? 1 : c.maxSpdMul) * (c.hp < c.maxHp * 0.25 ? 0.8 : 1) * (nos ? 1.38 : 1);
   // parked with the brake on: stay put
   if (hand && Math.abs(thr) < 0.05 && avf < 0.25 && Math.abs(vr) < 0.25 && Math.abs(wl) < 0.25) { P.vx = 0; P.vz = 0; P.w = 0; P.skid = 0; return; }
   const delta = (c.steer || 0) * S.steer / (1 + avf / S.sens);
@@ -137,7 +148,7 @@ function integrate(c, P, S, thr, hand, dt){
   const Fzf = m * (G9 * S.b / L - wt), Fzr = m * (G9 * S.a / L + wt);
   // engine, brakes, rolling and air
   let Fdrive = 0, Fbrake = 0;
-  if (thr > 0.02) { if (vf < -0.5) Fbrake += m * S.brake * thr; else { const q = Math.max(0, vf) / vmax; Fdrive = m * S.acc * thr * Math.max(0, 1 - q * q); } }
+  if (thr > 0.02) { if (vf < -0.5) Fbrake += m * S.brake * thr; else { const q = Math.max(0, vf) / vmax; Fdrive = m * S.acc * thr * Math.max(0, 1 - q * q) * (nos ? 2.2 : 1); } }
   else if (thr < -0.02) { if (vf > 0.5) Fbrake += m * S.brake * -thr; else { const q = Math.max(0, -vf) / S.vrev; Fdrive = m * S.acc * 0.65 * thr * Math.max(0, 1 - q * q); } }
   else Fbrake += m * 0.9;
   if (hand) Fbrake += m * (Math.abs(thr) < 0.05 ? 8 : 3.5);
@@ -307,11 +318,11 @@ function worldHit(c, P, S, dt, detectOnly){
   if (!HX.boxesNear) return 0;
   boxOf(c, CB);
   const R = S.R + 0.5;
-  const list = HX.boxesNear(c.pos.x, c.pos.z, R);
+  const list = HX.boxesNear(c.pos.x, c.pos.z, R), cy = Math.max(0, c.pos.y || 0);
   let worst = 0;
   for (let i = 0; i < list.length; i++) {
     const b = list[i];
-    if (b.off || b.camOnly || b.y1 < 0.45 || b.y0 > 1.1 || b.car) continue;
+    if (b.off || b.camOnly || b.y1 < 0.45 + cy || b.y0 > 1.1 + cy || b.car) continue;        // (in the air: over the low ones)
     if (c.pos.x + R < b.x0 || c.pos.x - R > b.x1 || c.pos.z + R < b.z0 || c.pos.z - R > b.z1) continue;
     WB.x = (b.x0 + b.x1) / 2; WB.z = (b.z0 + b.z1) / 2; WB.hl = (b.z1 - b.z0) / 2; WB.hw = (b.x1 - b.x0) / 2;
     if (!sat(CB, WB)) continue;
@@ -361,6 +372,7 @@ function collide(dt){
       const R = Pa.S.R + Pb.S.R;
       if (Math.abs(a.pos.x - b.pos.x) > R || Math.abs(a.pos.z - b.pos.z) > R) continue;
       if (a.remote && b.remote) continue;
+      if (Math.abs((a.pos.y || 0) - (b.pos.y || 0)) > 1.3) continue;        // one flying over the other
       pairs.push(a, b);
     }
   }
@@ -662,7 +674,7 @@ function poseRiders(dt){
 
 // ================================================================ water
 function water(c, P, dt){
-  if (!HX.waterAt) return;
+  if (!HX.waterAt || (c.hopY || 0) > 0.2) return;        // (flying over it)
   let wet = false;
   try { wet = !!HX.waterAt(c.pos.x, c.pos.z); } catch (e) { return; }
   if (!wet && P.sink <= 0) return;
@@ -1398,7 +1410,7 @@ function propsVsCars(dt){
   if (!PROPS.length) return;
   const cars = HX.cars;
   for (let i = 0; i < cars.length; i++) {
-    const c = cars[i], P = c.ph; if (!P || c.pos.y < -0.5) continue;
+    const c = cars[i], P = c.ph; if (!P || c.pos.y < -0.5 || c.pos.y > 1.6) continue;        // (sunk, or flying over)
     const S = P.S, list = propsNear(c.pos.x, c.pos.z, S.R + 0.6);
     if (!list.length) continue;
     boxOf(c, CB);

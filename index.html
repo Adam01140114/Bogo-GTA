@@ -125,7 +125,8 @@ html,body{margin:0;height:100%;overflow:hidden;background:#101418;color:var(--cr
 #tSwap{right:118px;bottom:170px;width:56px;height:56px;font-size:12px!important}
 #tPause{right:14px;top:14px;width:44px;height:44px;border-radius:12px!important}
 body.touch .hp{bottom:auto;top:132px;width:150px}
-body.touch .ammo{bottom:auto;top:84px;padding:4px 10px;min-width:0}
+body.touch .stars{top:64px;font-size:20px;letter-spacing:1px}      /* (under the pause button: the top row is full on a phone) */
+body.touch .ammo{bottom:auto;top:96px;padding:4px 10px;min-width:0}
 body.touch .ammo b{font-size:22px}
 body.driving #tJump,body.driving #tReload,body.driving #tSwap{display:none}
 body.driving.passenger #tReload,body.driving.passenger #tSwap{display:block}
@@ -248,6 +249,7 @@ body.driving.passenger #tReload,body.driving.passenger #tSwap{display:block}
 <script src="js/wrap.js"></script>
 <script src="js/endless.js"></script>
 <script src="js/chaos.js"></script>
+<script src="js/pickups.js"></script>
 <script src="js/run.js"></script>
 <script>
 (() => {
@@ -1380,7 +1382,7 @@ function carsVsCars(){
 // people in the way: players and cops are pushed out of cars; a fast car knocks people down
 function bodyVsCars(pos, onHit){
   for (const c of cars) {
-    if (Math.abs(pos.x - c.pos.x) > 4 || Math.abs(pos.z - c.pos.z) > 4) continue;
+    if (Math.abs(pos.x - c.pos.x) > 4 || Math.abs(pos.z - c.pos.z) > 4 || (c.pos.y || 0) > 1.5) continue;     // (not one flying over)
     carFwd(c, cfw);
     for (const o of CC) {
       const cx = c.pos.x + cfw.x * o, cz = c.pos.z + cfw.z * o, dx = pos.x - cx, dz = pos.z - cz, d = Math.hypot(dx, dz), m = CR + 0.45;
@@ -1391,6 +1393,8 @@ function bodyVsCars(pos, onHit){
 // the host keeps every car's health; the other page reports dents to the getaway car
 function carHurt(c, d){
   if (c.wreck || d <= 0) return;
+  // a shield (js/pickups.js) takes it all, except going under water
+  if ((c.shieldT || 0) > 0 && d < 5000) { HX.fire('shielded', { c, d }); return; }
   if (G.net && !G.host) { if (!c.remote) netSend({ t: 'carhit', d: Math.round(d), cid: c.id }); return; }
   c.hp -= d;
   if (c.hp <= 0) { c.hp = 0; carWreck(c); }
@@ -1626,6 +1630,7 @@ function shootCar(p, c, d, glass){
 // cops and guards hit a player. Online, the other page's player owns their health: tell them.
 function hurtPlayer(p, d, from){
   if (p.down || G.phase !== 'play') return;
+  if (p.car && (p.car.shieldT || 0) > 0) return;        // (the shield round the car)
   if (p.remote) { netSend({ t: 'ouch', d: Math.round(d) }); return; }
   // in a car the body takes most of it, more so the faster it goes (a moving car is hard to hit through)
   if (p.car) { carHurt(p.car, d * 0.6); d *= 0.5 * (1 - 0.6 * clamp(Math.abs(p.car.speed) / 20, 0, 1)); }
@@ -2569,7 +2574,12 @@ function updateCam(p, dt){
   aimDir(yaw, p.pitch, aimV); rgt.set(Math.cos(yaw), 0, -Math.sin(yaw));
   let dist, side;
   // (an aircraft says how far back and up the camera sits: v.camDist, v.camY; it follows the vehicle's height)
-  if (p.car) { const v = p.car.v; pivot.copy(v.group.position); pivot.y = v.group.position.y + (v.camY || 2.4); dist = v.camDist || (p.seat === 0 ? 8.5 : 6.8); side = p.seat === 0 ? 0 : 0.9; }
+  if (p.car) {
+    const v = p.car.v, gy = v.group.position.y;
+    // a car in the air (a ramp, a blast): the camera follows it up a little late, so you see it fly (aircraft: straight away)
+    p.camLift = p.car.air || p.camLift === undefined || !(dt > 0) ? gy : damp(p.camLift, gy, gy > p.camLift ? 2.2 : 4, dt);
+    pivot.copy(v.group.position); pivot.y = p.camLift + (v.camY || 2.4); dist = v.camDist || (p.seat === 0 ? 8.5 : 6.8); side = p.seat === 0 ? 0 : 0.9;
+  }
   else {
     const inside = roofs.some(r => insideBox(r, p.pos));
     pivot.copy(p.rpos); pivot.y += 1.9; dist = inside ? 3.4 : 4.4; side = inside ? 0.9 : 1.25;
@@ -2585,7 +2595,7 @@ function updateCam(p, dt){
   lookP.copy(camP).add(aimV); cam.lookAt(lookP);
   // a shake (an explosion nearby: HX.shake from js/chaos.js sets p.shake)
   if (p.shake > 0.004) { const s = p.shake; cam.position.x += (Math.random() - 0.5) * s; cam.position.y += (Math.random() - 0.5) * s * 0.7; cam.position.z += (Math.random() - 0.5) * s; cam.rotation.z += (Math.random() - 0.5) * s * 0.03; p.shake *= Math.exp(-dt * 6); }
-  const fov = 66 + (p.sprinting && !p.car ? 6 : 0) + (p.car ? Math.min(Math.abs(p.car.speed), 30) * 0.25 : 0);
+  const fov = 66 + (p.sprinting && !p.car ? 6 : 0) + (p.car ? Math.min(Math.abs(p.car.speed), 30) * 0.25 + ((p.car.nitroT || 0) > 0 ? 9 : 0) : 0);
   if (Math.abs(cam.fov - fov) > 0.05) { cam.fov = damp(cam.fov, fov, 5, dt); cam.updateProjectionMatrix(); }
 }
 // the objective marker: a bobbing gold arrow over where to go
@@ -2971,7 +2981,8 @@ function showEnd(){
     $('endTitle').textContent = why === 'busted' ? 'Busted!' : 'Wasted';
     $('endSub').textContent = why === 'busted' ? 'They got you after ' + mm + ':' + ss + ' on wanted level ' + r.level + '.' : 'Down after ' + mm + ':' + ss + ' on wanted level ' + r.level + '.';
     $('endStats').innerHTML = 'Score <b>' + fmt(r.score) + '</b>' + (r.newBest ? '<span style="color:#ffe08a">A new best!</span>' : '<span>Best ' + fmt(r.best) + '</span>') +
-      '<span>Cop cars wrecked: ' + r.wrecked + ' · Near misses: ' + r.near + ' · Things smashed: ' + r.smashed + '</span>';
+      '<span>Cop cars wrecked: ' + r.wrecked + ' · Near misses: ' + r.near + ' · Things smashed: ' + r.smashed + '</span>' +
+      (HX.PICKUPS && HX.PICKUPS.run ? '<span>Jumps: ' + HX.PICKUPS.run.jumps + ' · Power-ups: ' + HX.PICKUPS.run.powers + ' · Cash picked up: ' + HX.PICKUPS.run.cash + '</span>' : '');
     const bt = $('endBtns'); bt.innerHTML = '';
     const ad = (txt, fn, ghost) => { const b = document.createElement('button'); b.className = 'btn' + (ghost ? ' ghost' : ''); b.textContent = txt; b.onclick = fn; bt.appendChild(b); };
     if (why === 'left') ad('Back to the menu', quitToMenu);
@@ -3189,7 +3200,7 @@ const HX = window.HX = {
   signal: null
 };
 // the endless world (js/endless.js) unless ?classic: the hand-made world's modules sit out
-const MODS = ENDLESS ? ['HeistArt', 'HeistCity', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistEvents', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistChaos', 'HeistEndless', 'HeistRun']
+const MODS = ENDLESS ? ['HeistArt', 'HeistCity', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistEvents', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistChaos', 'HeistEndless', 'HeistPickups', 'HeistRun']
   : ['HeistArt', 'HeistWorld', 'HeistCity', 'HeistInteriors', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistEvents', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistCinema', 'HeistMap', 'HeistRace', 'HeistAir', 'HeistNature', 'HeistWrap'];
 const mod = (name) => (window[name] && typeof window[name] === 'object') ? window[name] : null;
 // call a module's hook if it has one (a broken module must never stop the game)

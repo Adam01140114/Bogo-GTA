@@ -102,6 +102,7 @@ The tests in `tools/` start their own server on a free port (see §7).
 | `js/traffic.js` | the traffic drivers: perception, tempers, passing, give-way, sirens, deadlocks, trips and parking, the clock (`HX.TRAFFIC`; vehicles.js hands each cruising car to it) |
 | `js/endless.js` | the endless world: districts, lattice roads, water, bridges from a seed; streamed chunks (graph, look, colliders, props, parking, pavement loops); signals (`HX.ENDLESS`) |
 | `js/run.js` | the escape run: score, combos, ten levels, HUD line, best score (`HX.RUN`) |
+| `js/pickups.js` | the escape run's power-ups (repair, nitro, shield, cash), cash trails and arcs, the director that places them, and the ramps (placement from the road graph, take-off, flight points, slow motion) (`HX.PICKUPS`) |
 | `js/chaos.js` | the escape run's levels 6-10: the unit mix (`unitFor`, `retire`), guns, the tank's cannon, shells/rockets/bombs, landmines, the gunship, airstrikes, explosions (`HX.CHAOS.boom`), the red sky (`HX.CHAOS`) |
 | `js/events.js` | things happening on the roads: breakdowns, roadworks, crashes, deliveries, police stops, emergency runs; their people; the bus stops (`HX.EVENTS`) |
 | `js/nature.js` | grass, flowers, birds round each view; the water's ripples, swell and foam (`HeistNature.stats`) |
@@ -248,7 +249,33 @@ Everything below is committed on `main` and checked with the headless tests in `
   booms (by sequence), tracers and turret yaws; the guest draws them and throws its own car. Balance knobs: `BOOM`
   (radius, damage), `MIX`, `TANKS`, `SHIPS`, gun ranges/hit chances in `guns()`/`bullet()`, salvo timing in
   `shipTick`, strike timing in `strikesTick`. The getaway car has 600 hp; from level 9 a stopped car is wrecked in
-  seconds, a moving one lasts much longer; there's no repair yet (pickups are next).
+  seconds, a moving one lasts much longer; repairs come from the pickups (js/pickups.js, below).
+- Pickups and ramps (js/pickups.js, December 12). Power-ups: the host keeps up to 6 (`MAXP`) 70-300 m from the
+  players on the road graph, mostly ahead of where they're heading (`spot()`), plus 3 trails of 6 cash bundles along a
+  lane and up to 2 arcs of bundles along the flight off the ramps you're heading for; they go 440 m behind or after
+  150 s. The kind (`chooseKind`): repair weighs 0.35 + 3.4 x the most hurt player car's damage, nitro 0.8, shield
+  0.45 + 0.08 x level, cash 0.8, each divided by 1.8 per one already out. The host decides pickups (a car within
+  3.4 m, a person within 1.6; bundles 2.7 m and within 2.3 m of height) and sends `x.pk` (the list, the player cars'
+  timers, the pickups as numbered grants: each page plays its own and patches up its own players). Effects: repair
+  +55% of the car's health (+50 for the people in it or on foot), nitro `c.nitroT` 6 s (vehicles.js: vmax x1.38 and
+  drive force x2.2; the page moving the car adds a 7 m/s shove; flames, +9 deg view), shield `c.shieldT` 10 s
+  (index.html `carHurt` and `hurtPlayer` ignore damage to it, except sinking; a crash with a shielded player car
+  hurts the other car impact x 4 + 30). Cash 30 + 20 x level, a bundle 5 + 2 x level (double in the air) added
+  quietly and popped once, a whole trail 25 + 10 x level. The HUD's timer chips live in each view (`.pkChips`).
+  Ramps: `rampOf(e)` is a pure function of a road edge (its rounded ends and the seed), so every page has the same:
+  town streets 8%, avenues 15%, highways 24% of edges 40 m+, not bridges, dry 45 m either way; the kicker (2.8 m wide,
+  5 m slopes, 1.2 m top, 1.25 m high) sits on the centre line 42-58% along (lanes are 3.5-4.5 m out: traffic passes
+  either side). `rampsTick` (1 s) keeps the nearest 64 within ~460 m in one InstancedMesh and a 32 m grid. Every page
+  runs `rampCars` for every car: on the slope `pos.y` follows it (nose up); over the top at 9 m/s+ `launch()` sets
+  `hopY`, `hopV` = speed x 0.36 (max 14), `hopG` 17, `hopRamp`; js/chaos.js `hops()` flies it on the game's clock
+  (nose follows the flight) and fires 'land'. The page that moves the car flies it (vehicles.js: no grip or engine
+  above 0.25 m, a little air steering; other cars more than 1.3 m apart in height pass; walls lower than the car and
+  props are flown over; no sinking in the air); the other page shows the same flight from the speed it sees. Points
+  on 'land' (host): air 0.7 s+ 15 + 55/s ("Big air", 1.6 s+ "Huge air!"), 60 a police car flown over, 150 for a
+  river. Slow motion (`HX.timeScale` 0.5 while it rises; solo and split screen only) for a take-off at 10.5 m/s up
+  or more, at most every 7 s. The camera follows a car's height a little late (index.html updateCam `p.camLift`).
+  Knobs: `MAXP`, `MAXT`, `MAXA`, `NEAR`/`FAR`/`GONE`, `K` (timers), the weights in `chooseKind`, `LAUNCH`, `RAMP_G`,
+  `VY_MAX`, the ramp shares in `rampOf`.
 - Online in the endless world was broken until December 10: the guest's page threw on every world message
   (`applyWorld` showed the bank's cash bags, which the endless world doesn't have), so nothing after it synced.
   Fixed; tools/chaos.test.js now covers online play in the endless world.
@@ -267,9 +294,12 @@ roadblocks, mines, power-ups, cash, ~80 unlockable vehicles; a run ends arrested
 **Stage 1 done (December 10, the owner chose endless chunks):** the game opens in the endless world (`?classic` for
 the hand-made one and the bank job) and plays as an escape run (js/run.js); see §5 "Endless".
 **Stage 2 done (December 10, the owner chose "Crazier levels 6-10"):** SWAT, special forces, the army with mines,
-tanks, gunships, airstrikes and total war (js/chaos.js; see §5 "The crazier levels"). Next, in order: pickups (nitro,
-repair, shield, cash) and ramps; slow motion and shake on big crashes; a garage of unlockable vehicles; landmarks and
-more district looks (docks, beach, downtown plazas); the pause map for the endless world.
+tanks, gunships, airstrikes and total war (js/chaos.js; see §5 "The crazier levels").
+**Stage 3 done (December 12, the owner asked "What's next"; I picked pickups and ramps, since from level 9 a
+damaged car had no way back):** repair, nitro, shield and cash power-ups, cash trails, ramps with flights, slow
+motion and points (js/pickups.js; see §5 "Pickups and ramps"). Next, in order: difficulty tuning from real play;
+slow motion and shake on big crashes; a garage of unlockable vehicles; landmarks and more district looks (docks,
+beach, downtown plazas); the pause map for the endless world; river jumps (ramps where a small road meets a river).
 The original proposal:
 1. The run: menu -> pick a car -> straight into a chase. Survival time x wanted-level multiplier plus smash, near-miss,
    airtime and drift points; wanted level rises with score; busted / wrecked / idle ends the run; instant restart; best
@@ -328,6 +358,11 @@ The owner's list from December 9 (in this order):
     dropping back, a live run from 6 to 10 (guns, mines, a tank's cannon, the gunship, an airstrike, the red sky, fps),
     explosions (damage, hops, people, a close shave), shooting a gunship down, a tank's 600, a clean restart, and
     online play in the endless world (about 6 min; screenshots tools/.out/chaos-*.png).
+  - `node tools/pickups.test.js`: ramps (where they are, a jump: height, distance, the nose, no damage, points, slow
+    motion; over a police car; at a crawl), no sinking in the air over water, power-ups round you and more repairs
+    when hurt, each power-up's effect (nitro past the top speed, the shield against crashes, guns and blasts, a shield
+    ram), a cash trail, on foot, the HUD timers, a clean restart, and online (the same ramps and pickups on both
+    pages, the guest's nitro and jump) (about 5 min; screenshots tools/.out/pickups-*.png).
   - `node tools/events.test.js`: the clock (density, mix, parking, people), every event's whole story in ordinary
     traffic, roadworks staged in town and the country (everyone through, no crashes, the lights take turns), a bus at
     its stop, trips, parking and pull-outs (about 9 min; screenshots tools/.out/events-*.png).

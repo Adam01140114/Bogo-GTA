@@ -246,19 +246,37 @@ function fxTick(dt){
   C.shaveT -= dt;
   puffsTick(dt);
 }
-// hops: a blast or a mine throws a car up; it tumbles a little and lands with a thump (cars keep driving in 2D underneath)
+// hops: a blast or a mine throws a car up; it tumbles a little and lands with a thump (cars keep driving in 2D
+// underneath: js/vehicles.js gives a car in the air no grip and lets it pass over other cars, low walls and water).
+// A ramp (js/pickups.js) launches one too: c.hopRamp, its own gravity c.hopG, the nose following the flight.
+// Landing fires 'land' { c, air (s), hard (m/s down), ramp }.
 function hops(dt){
   for (const c of HX.cars) {
     if (!c.hopV && !c.hopY) continue;
-    c.hopY = (c.hopY || 0) + c.hopV * dt; c.hopV -= G9 * dt;
+    const g9 = c.hopG || G9;
+    c.hopY = (c.hopY || 0) + c.hopV * dt; c.hopV -= g9 * dt; c.hopAir = (c.hopAir || 0) + dt;
     const g = c.v.group;
+    if (g.rotation.order !== 'YXZ') g.rotation.order = 'YXZ';          // (pitch and roll about the car's own axes)
     if (c.hopY <= 0 && c.hopV < 0) {
-      const hard = -c.hopV;
-      c.hopY = 0; c.hopV = 0; c.pos.y = 0; c.prev.y = 0; g.rotation.x = 0; g.rotation.z = 0;
-      if (hard > 5 && nearestView(c.pos.x, c.pos.z) < 70) { HX.sfx.crash && HX.sfx.crash(hard * 1.5); HX.burst(vA.set(c.pos.x, 0.3, c.pos.z), 12, [0xcbbd9e, 0x8a8478, 0x55585f], 4, 0.1, 0.6, -12, 0.5); }
+      const hard = -c.hopV, ramp = !!c.hopRamp, air = c.hopAir;
+      c.hopY = 0; c.hopV = 0; c.pos.y = 0; c.prev.y = 0; g.position.y = 0; g.rotation.x = 0; g.rotation.z = 0;
+      c.hopRamp = false; c.hopG = 0; c.hopAir = 0;
+      if (hard > 5 && nearestView(c.pos.x, c.pos.z) < 70) {
+        HX.sfx.crash && HX.sfx.crash(hard * (ramp ? 1.1 : 1.5));
+        HX.burst(vA.set(c.pos.x, 0.3, c.pos.z), ramp ? 16 : 12, [0xcbbd9e, 0x8a8478, 0x55585f], 4, 0.1, 0.6, -12, 0.5);
+        if (ramp && HX.shake) HX.shake(c.pos.x, c.pos.z, Math.min(0.7, hard * 0.04), 30);
+      }
+      try { HX.fire('land', { c, air, hard, ramp }); } catch (e) { /* nothing */ }
       continue;
     }
     c.pos.y = c.hopY; c.prev.y = c.hopY; g.position.y = c.hopY;
+    if (c.hopRamp) {
+      // the nose follows the flight (up off the lip, down for the landing); a slight roll with the stick
+      const sp = Math.max(6, Math.abs(c.speed || 0)), want = clamp(Math.atan2(c.hopV, sp) * 0.9, -0.5, 0.45) * (c.speed < 0 ? -1 : 1);
+      g.rotation.x += (want - g.rotation.x) * Math.min(1, dt * 8);
+      g.rotation.z += ((c.steer || 0) * 0.12 - g.rotation.z) * Math.min(1, dt * 4);
+      continue;
+    }
     const air = Math.min(1, c.hopY / 1.5);
     g.rotation.x = (c.hopSpinX || 0) * air * 0.35; g.rotation.z = (c.hopSpinZ || 0) * air * 0.35;
   }
@@ -726,7 +744,7 @@ function clearAll(){
   for (const [, m] of C.net.mines) HX.scene.remove(m.g); C.net.mines.clear();
   for (const [, s] of C.net.shots) HX.scene.remove(s.m); C.net.shots.clear();
   for (const [, a] of C.net.air) HX.scene.remove(a.g); C.net.air.clear();
-  for (const c of HX.cars) if (c.hopY) { c.hopY = 0; c.hopV = 0; c.pos.y = 0; c.prev.y = 0; c.v.group.rotation.x = 0; c.v.group.rotation.z = 0; }
+  for (const c of HX.cars) if (c.hopY || c.hopV) { c.hopY = 0; c.hopV = 0; c.hopRamp = false; c.hopG = 0; c.hopAir = 0; c.pos.y = 0; c.prev.y = 0; c.v.group.position.y = 0; c.v.group.rotation.x = 0; c.v.group.rotation.z = 0; }
   C.mineT = 2; C.shipT = 3; C.strikeT = 14; C.tankT = 0; C.lv = 0;
 }
 
@@ -878,6 +896,7 @@ window.HeistChaos = {
     if (!HX.shake) HX.shake = (x, z, amt, r) => { for (const p of HX.G.players) { if (p.remote || p.bot) continue; const d = hyp(p.pos.x - x, p.pos.z - z); if (d < r) p.shake = Math.max(p.shake || 0, amt * (1 - d / r)); } };
     HX.CHAOS = {
       unitFor, crewFor, retire, boom: (x, y, z, r, dmg, o) => boom(x, y, z, r, dmg, o), clear: clearAll,
+      fx: { puff, fire, glowTex: () => MAT.glowTex },
       get mines(){ return HX.G.host ? C.mines : [...C.net.mines.values()]; }, get air(){ return C.air; }, get shots(){ return C.shots; }, get strike(){ return C.strike; }, stats: C.stats,
       debug: { mine: (x, z) => addMine(++C.mid, x, z), ship: () => spawnShip(), downShip: () => { const s = C.air.find((a) => a.kind === 'ship' && a.state !== 'down'); if (s) shipHurt(s, 9999, s.pos, null); return !!s; }, strike: (bomber) => { if (C.strike) return false; return launchStrike(!!bomber); }, shoot: (c) => { if (c && c.gun) c.gun.t = 0; } }
     };
@@ -891,7 +910,7 @@ window.HeistChaos = {
       const G = HX.G;
       vignette(dt || 0);
       if (G.phase === 'menu') return;
-      fxTick(dt); hops(dt); flareTick(dt);
+      fxTick(dt); hops(G.paused && !G.net ? 0 : dt * (HX.timeScale === undefined ? 1 : HX.timeScale)); flareTick(dt);      // (the hops on the game's clock: slow motion)
       if (G.phase !== 'play' || G.paused) return;
       if (!G.host) { guestTick(dt); minesTick(dt); return; }
       C.tankT -= dt;

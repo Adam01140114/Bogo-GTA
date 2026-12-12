@@ -28,6 +28,15 @@ Play it in the browser: https://adam01140114.github.io/Bogo-GTA/ (solo and split
   Explosions throw cars in the air, knock lamps and people over and leave scorch marks. Bonus points for a close
   shave, wrecking SWAT trucks, SUVs and jeeps (200-250), a tank (600) or shooting down a gunship from the passenger
   seat (500).
+- **Power-ups** wait on the roads ahead, each under a tall beam of light (and a dot on the radar): **repair** (green
+  cross: half the car's health back, the crew patched up), **nitro** (blue bolt: six seconds of rocket, far past the
+  car's top speed), **shield** (cyan: ten seconds when nothing hurts the car, and a ram wrecks the other car instead),
+  **cash** (gold $: points). More repairs turn up when your car is hurt. Trails of cash bundles run along the lanes,
+  a bonus for the whole trail.
+- **Ramps** (yellow and black kickers down the middle of town streets, avenues and highways: yellow bars on the
+  radar) launch you over the traffic and the cops. Points for big air, more for flying over a police car, a lot for
+  jumping a river; a line of cash floats along the flight of the ramps ahead. A big jump goes into slow motion (not
+  online).
 - **It ends** when you're busted (stopped with an officer at your door, or caught on foot) or everyone is down.
   Your car wrecked? Get out and steal another. **Run again** gives you a new world; your best score is kept.
 - The world: `js/endless.js` makes it from a seed (`?seed=123` to pick one); traffic drives to places, parks and
@@ -194,6 +203,8 @@ modules in `js/` that plug into it through the `HX` object; each one is optional
 - `run.js`: the escape run: the score, combos, the ten levels, the HUD line, the best score.
 - `chaos.js`: levels 6-10: which units come (SWAT, special forces, army jeeps, tanks), their guns and the tank's
   cannon, landmines, the gunship, airstrikes, explosions (fire, smoke, hops, scorch marks, camera shake), the red sky.
+- `pickups.js`: the escape run's power-ups (repair, nitro, shield, cash) and cash trails, where they go and what
+  they do, and the ramps (where they are, taking off, points for the flight, slow motion).
 - `events.js`: things happening on the roads (breakdowns and the tow truck, roadworks, crashes, deliveries, police
   stops, emergency runs), their little animal people, and Acorn Transit's bus stops.
 - `mapui.js`: the full-screen map (pause menu or M), pins and the blue route on the minimap.
