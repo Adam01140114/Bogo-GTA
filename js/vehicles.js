@@ -423,9 +423,13 @@ function processHit(c, P){
   const v = c.v; if (!v) return;
   const dv = H.dv, local = !c.remote;
   if (dv < 2 && H.impact < 4) return;
-  // the core keeps the books (noise, sparks, hp; host-authoritative online) for the car this page moves
-  if (local && dv > 3.5 && HX.bump) HX.bump(c, dv * 1.15);
+  // the core keeps the books (noise, sparks, hp; host-authoritative online) for the car this page moves. Online, a
+  // crash with the car the other page drives is that page's to judge (it has its own car where it really is; our copy
+  // is a tenth of a second behind and barely touches): the other page says how hard ('ram', below)
+  const o = H.other, viaRemote = !!(o && o.remote && G().net);
+  if (local && dv > 3.5 && HX.bump && !(G().host && viaRemote)) HX.bump(c, dv * 1.15);
   else if (!local && near(c.pos.x, c.pos.z, 60) && dv > 3.5) sparks(H.px, 0.6, H.pz, 6, dv);
+  if (!local && !G().host && G().net && o && !o.remote && dv > 3.5 && HX.netSend) HX.netSend({ t: 'ram', c: c.id, by: o.id, d: Math.round(dv * 1.15 * 1.4), i: Math.round(H.impact || dv) });
   if (c.ai && dv > 3) { c.ai.stunT = Math.max(c.ai.stunT || 0, 0.8 + Math.min(2.5, dv * 0.15)); c.ai.hitBy = H.other; c.ai.honkDue = true; }
   // crumple around the hit
   const [lx, lz] = toLocal(c, H.px, H.pz), cs = Math.cos(c.h), sn = Math.sin(c.h);

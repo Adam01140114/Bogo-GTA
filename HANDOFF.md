@@ -102,6 +102,7 @@ The tests in `tools/` start their own server on a free port (see §7).
 | `js/traffic.js` | the traffic drivers: perception, tempers, passing, give-way, sirens, deadlocks, trips and parking, the clock (`HX.TRAFFIC`; vehicles.js hands each cruising car to it) |
 | `js/endless.js` | the endless world: districts, lattice roads, water, bridges from a seed; streamed chunks (graph, look, colliders, props, parking, pavement loops); signals (`HX.ENDLESS`) |
 | `js/run.js` | the escape run: score, combos, ten levels, HUD line, best score (`HX.RUN`) |
+| `js/juice.js` | the feel of the escape run's big moments: crash shake and hit-stop, takedowns, your wreck, the combo meter, speed lines, the near-miss whoosh; the slow-motion arbiter (`HX.SLOW`, `HX.JUICE`) |
 | `js/pickups.js` | the escape run's power-ups (repair, nitro, shield, cash), cash trails and arcs, the director that places them, and the ramps (placement from the road graph, take-off, flight points, slow motion) (`HX.PICKUPS`) |
 | `js/chaos.js` | the escape run's levels 6-10: the unit mix (`unitFor`, `retire`), guns, the tank's cannon, shells/rockets/bombs, landmines, the gunship, airstrikes, explosions (`HX.CHAOS.boom`), the red sky (`HX.CHAOS`) |
 | `js/events.js` | things happening on the roads: breakdowns, roadworks, crashes, deliveries, police stops, emergency runs; their people; the bus stops (`HX.EVENTS`) |
@@ -276,6 +277,15 @@ Everything below is committed on `main` and checked with the headless tests in `
   or more, at most every 7 s. The camera follows a car's height a little late (index.html updateCam `p.camLift`).
   Knobs: `MAXP`, `MAXT`, `MAXA`, `NEAR`/`FAR`/`GONE`, `K` (timers), the weights in `chooseKind`, `LAUNCH`, `RAMP_G`,
   `VY_MAX`, the ramp shares in `rampOf`.
+- Juice (js/juice.js, December 12): slow motion is one arbiter: any module calls `HX.SLOW.set(id, k)` (1 = none;
+  pickups.js asks as 'ramp') and juice.js sets `HX.timeScale` to the slowest asked each frame (0.2 at the least; 1
+  online, outside play, and it forgets everything on 'menu'/'start'). Its own moments (`slow(k, hold, ease)`, real
+  seconds): a crash of impact 26+ involving a player car, 0.3 for 0.14 s then 0.22 s back (3.5 s cooldown); a takedown
+  (a police car wrecked within 2.5 s of a player car hitting it at impact 8+, remembered from 'crash'; +50 on the
+  host, "TAKEDOWN!" in the rammer's view) 0.3 for 0.55 s; a player car wrecked 0.25 for 0.9 s. Shake (`p.shake`,
+  index.html updateCam) on impacts of 12+: (impact - 8) / 30, up to 0.95. The combo meter reads `HX.RUN.combo` /
+  `comboT` (sent to the guest in `x.run`); speed lines are a half-resolution canvas per view from 30 m/s (and on
+  nitro); run.js fires 'nearmiss' {car, other}.
 - Online in the endless world was broken until December 10: the guest's page threw on every world message
   (`applyWorld` showed the bank's cash bags, which the endless world doesn't have), so nothing after it synced.
   Fixed; tools/chaos.test.js now covers online play in the endless world.
@@ -295,10 +305,11 @@ roadblocks, mines, power-ups, cash, ~80 unlockable vehicles; a run ends arrested
 the hand-made one and the bank job) and plays as an escape run (js/run.js); see §5 "Endless".
 **Stage 2 done (December 10, the owner chose "Crazier levels 6-10"):** SWAT, special forces, the army with mines,
 tanks, gunships, airstrikes and total war (js/chaos.js; see §5 "The crazier levels").
+**Stage 4 done (December 12, "Implement what's next"):** juice: crash shake and hit-stop, takedowns, slow motion
+on your wreck, the combo meter, speed lines, the near-miss whoosh (js/juice.js; see §5 "Juice").
 **Stage 3 done (December 12, the owner asked "What's next"; I picked pickups and ramps, since from level 9 a
 damaged car had no way back):** repair, nitro, shield and cash power-ups, cash trails, ramps with flights, slow
-motion and points (js/pickups.js; see §5 "Pickups and ramps"). Next, in order: difficulty tuning from real play;
-slow motion and shake on big crashes; a garage of unlockable vehicles; landmarks and more district looks (docks,
+motion and points (js/pickups.js; see §5 "Pickups and ramps"). Next, in order: difficulty tuning from real play; a garage of unlockable vehicles; landmarks and more district looks (docks,
 beach, downtown plazas); the pause map for the endless world; river jumps (ramps where a small road meets a river).
 The original proposal:
 1. The run: menu -> pick a car -> straight into a chase. Survival time x wanted-level multiplier plus smash, near-miss,
@@ -363,6 +374,10 @@ The owner's list from December 9 (in this order):
     when hurt, each power-up's effect (nitro past the top speed, the shield against crashes, guns and blasts, a shield
     ram), a cash trail, on foot, the HUD timers, a clean restart, and online (the same ramps and pickups on both
     pages, the guest's nitro and jump) (about 5 min; screenshots tools/.out/pickups-*.png).
+  - `node tools/juice.test.js`: a big crash (shake, a blink of slow motion) and a little bump (neither), a takedown
+    (banner, slow motion, +50) and a police car wrecked by something else (none), your wreck, the combo meter, speed
+    lines (fast, slow, nitro), a near miss's whoosh, and online (no slow motion on either page, the guest's takedown)
+    (about 3 min; screenshots tools/.out/juice-*.png).
   - `node tools/events.test.js`: the clock (density, mix, parking, people), every event's whole story in ordinary
     traffic, roadworks staged in town and the country (everyone through, no crashes, the lights take turns), a bus at
     its stop, trips, parking and pull-outs (about 9 min; screenshots tools/.out/events-*.png).

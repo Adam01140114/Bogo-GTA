@@ -292,7 +292,7 @@ function slowTick(rdt){
   const want = stop || s.c.hopV < 0 ? 1 : 0.5;
   s.k += (want - s.k) * Math.min(1, rdt * (want < s.k ? 10 : 6));
   if (want === 1 && s.k > 0.985) { s.k = 1; S.slow = null; }
-  HX.timeScale = s.k;
+  if (HX.SLOW) HX.SLOW.set('ramp', s.k); else HX.timeScale = s.k;        // (js/juice.js runs the game at the slowest asked)
 }
 
 // ================================================================ pickups: placing them (the host)
@@ -352,7 +352,7 @@ function drop(it){
   if (it.trail && !S.list.some((q) => q.trail === it.trail)) S.trails.delete(it.trail);
 }
 function spawnTick(){
-  const V = viewers(); if (!V.length) return;
+  const V = viewers(); if (!V.length || (HX.PICKUPS && HX.PICKUPS.noSpawn)) return;
   // far behind, or left too long: gone
   for (const it of S.list.slice()) {
     let d = Infinity; for (const v of V) d = Math.min(d, hyp(it.x - v.x, it.z - v.z));
@@ -616,7 +616,7 @@ function clearAll(){
   for (const c of HX.cars) { c.nitroT = 0; c.shieldT = 0; c.nitroNew = false; c.rampK = null; c.jump = null; }
   for (const [, f] of S.fx) { HX.scene.remove(f.g); f.bubble.material.dispose(); }
   S.fx.clear();
-  if (S.slow) { S.slow = null; HX.timeScale = 1; }
+  if (S.slow) { S.slow = null; if (HX.SLOW) HX.SLOW.set('ramp', 1); else HX.timeScale = 1; }
 }
 
 window.HeistPickups = {
@@ -631,7 +631,7 @@ window.HeistPickups = {
       'body.touch .pkChips{bottom:auto;top:222px}';
     document.head.appendChild(st);
     HX.PICKUPS = {
-      get list(){ return S.list; }, get ramps(){ return S.ramps; }, stats: S.stats, run: S.run, K, RH, RHALF, RW,
+      get list(){ return S.list; }, get ramps(){ return S.ramps; }, stats: S.stats, run: S.run, K, RH, RHALF, RW, noSpawn: false,      // (noSpawn: none placed, for staged tests)
       place: (kind, x, z, y) => add(kind, x, y === undefined ? (kind === 'bill' ? 1 : 0) : y, z),
       give(c, kind){ const p = G().players.find((q) => q.car === c) || G().players[0]; const it = add(kind, c.pos.x, kind === 'bill' ? 1 : 0, c.pos.z); take(it, p); },
       rampNear, rampOf, launch, clear: clearAll,

@@ -250,6 +250,7 @@ body.driving.passenger #tReload,body.driving.passenger #tSwap{display:block}
 <script src="js/endless.js"></script>
 <script src="js/chaos.js"></script>
 <script src="js/pickups.js"></script>
+<script src="js/juice.js"></script>
 <script src="js/run.js"></script>
 <script>
 (() => {
@@ -1402,7 +1403,9 @@ function carHurt(c, d){
 const BURNT = M(0x26221f);
 function carWreck(c){
   c.wreck = true; c.speed *= 0.3;
-  c.v.group.traverse(o => { if (o.isMesh && o.material !== c.v.red && o.material !== c.v.blue) o.material = BURNT; });
+  // (the car burns, not the players sitting in it: their models are children of the car's body)
+  const keep = new Set(G.players.map(p => p.m && p.m.group).filter(Boolean));
+  (function burn(o){ if (keep.has(o)) return; if (o.isMesh && o.material !== c.v.red && o.material !== c.v.blue) o.material = BURNT; for (const k of o.children) burn(k); })(c.v.group);
   if (c.v.red) { c.v.red.emissiveIntensity = 0; c.v.blue.emissiveIntensity = 0; }
   cpt.set(c.pos.x, 1, c.pos.z);
   burst(cpt, 40, [0xffd27a, 0xff8a3c, 0x55585f, 0x222222], 9, 0.14, 1.1, -10, 0.8);
@@ -2268,6 +2271,9 @@ function onNet(m){
     if (m.n !== undefined) { const n = npcs.find(q => q.id === m.n); if (n) hitNpc(n, clamp(+m.d || 0, 0, 200), !!m.h, them); }
     else if (m.c !== undefined) { const c = cars.find(q => q.id === m.c); if (c) { carHurt(c, clamp(+m.d || 0, 0, 200)); if (m.g) HX.fire('driverhit', { car: c, by: them }); } }
   }
+  // the other page's car hit one of ours (it judges its own crashes, js/vehicles.js processHit): the damage, and the
+  // crash for the points and the takedowns
+  else if (m.t === 'ram' && G.host) { const c = cars.find(q => q.id === m.c), by = cars.find(q => q.id === m.by); if (c && !c.remote) { if (by) HX.fire('crash', { a: by, b: c, impact: clamp(+m.i || 0, 0, 80), pos: c.pos.clone(), remote: true }); carHurt(c, clamp(+m.d || 0, 0, 300)); } }
   else if (m.t === 'carhit' && G.host) { const c = cars.find(q => q.id === m.cid) || G.car; if (c) carHurt(c, clamp(+m.d || 0, 0, 300)); }
   else if (m.t === 'ouch' && !G.host) { const me = G.players.find(p => !p.remote); if (me) hurtPlayer(me, clamp(+m.d || 0, 0, 100)); }
   else if (m.t === 'reset' && !G.host) { if (m.seed) G.runSeed = m.seed; resetTo(m.cp); hideEnd(); }
@@ -3200,7 +3206,7 @@ const HX = window.HX = {
   signal: null
 };
 // the endless world (js/endless.js) unless ?classic: the hand-made world's modules sit out
-const MODS = ENDLESS ? ['HeistArt', 'HeistCity', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistEvents', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistChaos', 'HeistEndless', 'HeistPickups', 'HeistRun']
+const MODS = ENDLESS ? ['HeistArt', 'HeistCity', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistEvents', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistChaos', 'HeistEndless', 'HeistPickups', 'HeistJuice', 'HeistRun']
   : ['HeistArt', 'HeistWorld', 'HeistCity', 'HeistInteriors', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistEvents', 'HeistChars', 'HeistLife', 'HeistPolice', 'HeistCinema', 'HeistMap', 'HeistRace', 'HeistAir', 'HeistNature', 'HeistWrap'];
 const mod = (name) => (window[name] && typeof window[name] === 'object') ? window[name] : null;
 // call a module's hook if it has one (a broken module must never stop the game)

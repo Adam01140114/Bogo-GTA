@@ -24,6 +24,7 @@ const fmt = (n) => Math.round(n).toLocaleString('en-US');
 function loadBest(){ try { return +localStorage.getItem(BEST) || 0; } catch (e) { return 0; } }
 function saveBest(v){ try { localStorage.setItem(BEST, String(Math.round(v))); } catch (e) { /* private mode */ } }
 const local = () => HX.G.players.filter((p) => !p.remote && !p.bot);
+const drivers = () => HX.G.players.filter((p) => !p.bot);          // (both players online: the score is shared)
 // points with a combo: things in quick succession multiply (o.plain: just the points, no combo; o.silent: no pop)
 function award(pts, label, at, o){
   if (!R.active) return;
@@ -62,14 +63,14 @@ function tick(dt){
   R.scoreF += PPS[R.level - 1] * dt;
   R.comboT -= dt; if (R.comboT <= 0) R.combo = 0;
   // near misses: past another car at speed, close, without touching it
-  for (const p of local()) {
+  for (const p of drivers()) {
     const c = p.car; if (!c || p.seat !== 0 || Math.abs(c.speed) < 14) continue;
     for (const o of HX.cars) {
       if (o === c || o.air || o.carried) continue;
       const dx = o.pos.x - c.pos.x, dz = o.pos.z - c.pos.z, d = Math.hypot(dx, dz); if (d > 7) continue;
       const fx = -Math.sin(c.h), fz = -Math.cos(c.h), side = Math.abs(dx * fz - dz * fx), along = dx * fx + dz * fz;
       const k = c.id + ':' + o.id;
-      if (side < 3.4 && side > 1.9 && Math.abs(along) < 2.2 && !R.nearCd.has(k) && !(c.ph && c.ph.crashT > 0)) { R.nearCd.set(k, R.t); R.near++; award(o.siren ? 35 : 15, o.siren ? 'Close call with the cops' : 'Near miss', o.pos); }
+      if (side < 3.4 && side > 1.9 && Math.abs(along) < 2.2 && !R.nearCd.has(k) && !(c.ph && c.ph.crashT > 0)) { R.nearCd.set(k, R.t); R.near++; award(o.siren ? 35 : 15, o.siren ? 'Close call with the cops' : 'Near miss', o.pos); HX.fire('nearmiss', { car: c, other: o }); }
     }
   }
   for (const [k, t] of R.nearCd) if (R.t - t > 4) R.nearCd.delete(k);
@@ -100,6 +101,7 @@ window.HeistRun = {
     document.body.appendChild(el); R.el = el;
     HX.RUN = {
       get active(){ return R.active; }, get level(){ return R.level; }, get score(){ return R.score; }, get t(){ return R.t; }, LV, NAMES, SUBS,
+      get combo(){ return R.combo; }, get comboT(){ return Math.max(0, R.comboT); },
       hud: hudText, start, stop, award, pop,
       summary: () => ({ score: R.score, best: R.best, newBest: R.newBest, t: R.t, level: R.level, wrecked: R.wrecked, smashed: R.smashed, near: R.near, crashes: R.crashes }),
       debugAdd(n){ R.scoreF += n; }
@@ -107,14 +109,17 @@ window.HeistRun = {
     HX.on('propbreak', (d) => { if (!R.active || !d || !d.by) return; const p = local().find((q) => q.car && q.car === d.by); if (p) { R.smashed++; award(10, 'Smash', d.pos); } });
     HX.on('crash', (d) => {
       if (!R.active || !d || d.impact < 14) return;
-      const mine = local().some((p) => p.car && (p.car === d.a || p.car === d.b)); if (!mine) return;
-      const other = local().some((p) => p.car === d.a) ? d.b : d.a;
+      // (the host's own copy of a crash with the other player's car is a shadow of it: that page reports the real one)
+      if (HX.G.host && !d.remote && ((d.a && d.a.remote) || (d.b && d.b.remote))) return;
+      const ps = HX.G.host ? drivers() : local();
+      const mine = ps.some((p) => p.car && (p.car === d.a || p.car === d.b)); if (!mine) return;
+      const other = ps.some((p) => p.car === d.a) ? d.b : d.a;
       R.crashes++; award(other && other.siren ? 60 : 25, other && other.siren ? 'Rammed a cop' : 'Big hit', d.pos);
     });
     HX.on('menu', () => { R.active = false; });
   },
   frame(hx, dt){ if (!HX) return; try { if (HX.G && HX.G.host) tick(dt || 0); draw(); } catch (e) { if (!R.err) { R.err = 1; console.error('HeistRun', e); } } },
-  netWrite(hx, x){ if (HX.G.host && R.active) x.run = [Math.round(R.scoreF), R.level, Math.round(R.t * 10) / 10]; },
-  netRead(hx, x){ if (HX.G.host || !Array.isArray(x.run)) return; const [s, lv, t] = x.run; R.active = true; R.scoreF = s; R.score = s; R.t = t; if (lv > R.level) levelUp(lv); R.level = lv; }
+  netWrite(hx, x){ if (HX.G.host && R.active) x.run = [Math.round(R.scoreF), R.level, Math.round(R.t * 10) / 10, R.combo, Math.round(Math.max(0, R.comboT) * 10) / 10]; },
+  netRead(hx, x){ if (HX.G.host || !Array.isArray(x.run)) return; const [s, lv, t, cb, ct] = x.run; R.active = true; R.scoreF = s; R.score = s; R.t = t; R.combo = cb | 0; R.comboT = +ct || 0; if (lv > R.level) levelUp(lv); R.level = lv; }
 };
 })();
