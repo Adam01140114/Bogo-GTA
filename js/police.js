@@ -14,7 +14,8 @@ const TAU = Math.PI * 2;
 const R_STARS = [0, 120, 170, 230, 300, 380];   // search circle radius by stars (m)
 const ESC_T = [0, 3, 4.5, 6, 8, 10];            // seconds outside the circle, unseen, to lose them
 const HEAT = [0, 1, 25, 60, 130, 240];          // heat needed for each star
-const WANT = [0, 2, 3, 4, 5, 6];                // police cars by stars
+const WANT = [0, 2, 3, 4, 5, 6];                // police cars by stars (the heist: losing them is the point)
+const RUN_WANT = [0, 2, 3, 4, 6, 7];            // ...and in the escape run, where it is not (plus `extra` past level 4)
 const AMB = 2;                                  // patrol cars cruising with no stars
 const HELI_VIS = [0, 0, 0, 62, 72, 82];         // the helicopter's view radius (horizontal m)
 const CAR_VIS = [0, 55, 58, 62, 70, 80];        // a police car's view ahead by stars (m; 32 behind): hotter, sharper
@@ -32,7 +33,8 @@ const S = {
   focus: null, fvel: null, fprev: null, focusCar: null,
   crewShotT: -99, shotCd: 0, seenCars: null, phase: '', remoteShots: new Map(),
   stats: { kinds: {}, pit: 0, pitHit: 0, rams: 0, crimes: 0, blocks: 0, strips: 0, pops: 0, spawned: 0, heli: 0, heliDown: 0, unloads: 0, cleared: 0, visChecks: 0, visMs: 0 },
-  log: [], audio: null, guest: { e: 0 }
+  log: [], audio: null, guest: { e: 0 },
+  runLv: 0, openWant: 0, openT: 0, openTries: 0            // the escape run: level, and the cars that open it
 };
 function log(type, info){
   const G = HX.G;
@@ -374,8 +376,10 @@ function wantedTick(dt){
 const running = () => !!(HX.RUN && HX.RUN.active && HX.G.step === 'run');
 function escapeWanted(){
   if (!running()) return;
-  const G = HX.G, st = Math.min(5, Math.max(1, HX.RUN.level));
+  const G = HX.G, lv = Math.max(1, HX.RUN.level), st = Math.min(5, lv);
   if (G.stars !== st) G.stars = st;
+  // the stars stop at 5 but the run does not: every level still winds the chase up (tune, roles, how many)
+  if (S.runLv !== lv) { S.runLv = lv; retuneAll(); }
   S.heat = Math.max(S.heat, HEAT[st]);
   const p = G.players.find((q) => !q.down) || G.players[0]; if (!p) return;
   markSeen(p.car ? p.car.pos : p.pos);
@@ -410,15 +414,9 @@ function spawnPoint(f, dmin, dmax, ahead){
   }
   return best;
 }
-function spawnUnit(mode, units){
-  const G = HX.G, f = mode === 'search' && S.circle ? S.circle : S.focus;
-  // the escape run's higher levels send heavier units (js/chaos.js says which): a tank comes the other way, from ahead
-  const kind = mode !== 'patrol' && HX.CHAOS ? HX.CHAOS.unitFor(units || polCars().filter(c => !c.wreck)) : 'police', tank = kind === 'police:tank';
-  const sp = hyp(S.fvel.x, S.fvel.z);
-  const ahead = sp > 3 && (tank || (mode === 'chase' && sp > 8 && Math.random() < 0.6)) ? { x: S.fvel.x / sp, z: S.fvel.z / sp } : null;
-  const n = mode === 'patrol' ? spawnPoint(S.focus, 160, 320, null) : tank ? spawnPoint(S.focus, 140, 240, ahead) : spawnPoint(f, 95, 230, ahead);
-  if (!n) return null;
-  // on the link that heads most towards the crew, in the right-hand lane
+// put a unit on the road at node n, in the right-hand lane of the link heading most towards the crew
+function placeAt(n, kind, mode, tank){
+  const G = HX.G;
   let L = null, bd = -2;
   for (const l of n.links) { const m = l.n, len = hyp(m.x - n.x, m.z - n.z) || 1, dot = ((m.x - n.x) * (S.focus.x - n.x) + (m.z - n.z) * (S.focus.z - n.z)) / len / (hyp(S.focus.x - n.x, S.focus.z - n.z) || 1); if (dot > bd) { bd = dot; L = { m, len, e: l.e }; } }
   if (!L) return null;
@@ -433,28 +431,104 @@ function spawnUnit(mode, units){
   S.stats.spawned++;
   return c;
 }
+// A chase car dropped in close behind you, in your mirror rather than somewhere off the map.
+// The ordinary spawner refuses anywhere you can see (spawnPoint's inSight) and starts them 95 m out, which
+// is right when the police are meant to arrive - and wrong for the opening of a run, where the whole point
+// is that they are already there.
+function spawnBehind(tc, dist){
+  const N = HX.roads && HX.roads.nodes || HX.NODES || [];
+  if (!N.length || !tc) return null;
+  const bx = fwdX(tc), bz = fwdZ(tc);
+  let best = null, bs = -1e9;
+  for (const n of N) {
+    if (!n.links || !n.links.length) continue;
+    const dx = n.x - tc.pos.x, dz = n.z - tc.pos.z, d = hyp(dx, dz) || 1;
+    if (d < dist * 0.55 || d > dist * 2.0) continue;
+    if (Math.abs(n.x) > 1090 || Math.abs(n.z) > 1090) continue;
+    const behind = -(dx * bx + dz * bz) / d;                  // 1 = straight back down the road
+    if (behind < 0.3) continue;
+    const sc = behind * 2 - Math.abs(d - dist) / 40 + Math.random() * 0.3;
+    if (sc > bs) { bs = sc; best = n; }
+  }
+  return best ? placeAt(best, 'police', 'chase', false) : null;
+}
+// The run opens with the police already on you: 1-3 cars in the mirror the moment the car starts, rather
+// than the old "they're on their way" - which, with the ordinary spawner refusing anywhere you can see,
+// meant the first stretch of every run was an empty road.
+function escapeOpening(){
+  if (!running()) return 0;
+  const G = HX.G, p = G.players.find((q) => !q.down) || G.players[0];
+  const tc = p && p.car; if (!tc) return 0;
+  // the focus is set by focusTick on the first tick; on the very first frame of a run it may not be yet
+  if (!S.focus) { S.focus = new V3(tc.pos.x, 0, tc.pos.z); S.fprev = new V3(tc.pos.x, 0, tc.pos.z); S.fvel = new V3(); }
+  let made = 0;
+  for (let k = 0; k < S.openWant * 5 && made < S.openWant; k++) if (spawnBehind(tc, 38 + made * 18 + rand(0, 16))) made++;
+  return made;
+}
+// keep trying for a few seconds: the endless world builds its roads around you, so the graph a chase car
+// needs may not be there on the very first frame
+function openingTick(dt){
+  if (!S.openWant) return;
+  if (!running()) { S.openWant = 0; return; }
+  S.openT -= dt;
+  if (S.openT > 0) return;
+  S.openT = 0.25;
+  const made = escapeOpening();
+  S.openWant -= made;
+  S.openTries = (S.openTries || 0) + 1;
+  if (S.openWant <= 0 || S.openTries > 24) { S.openWant = 0; S.openTries = 0; }
+}
+function spawnUnit(mode, units){
+  const f = mode === 'search' && S.circle ? S.circle : S.focus;
+  // the escape run's higher levels send heavier units (js/chaos.js says which): a tank comes the other way, from ahead
+  const kind = mode !== 'patrol' && HX.CHAOS ? HX.CHAOS.unitFor(units || polCars().filter(c => !c.wreck)) : 'police', tank = kind === 'police:tank';
+  const sp = hyp(S.fvel.x, S.fvel.z);
+  const ahead = sp > 3 && (tank || (mode === 'chase' && sp > 8 && Math.random() < 0.6)) ? { x: S.fvel.x / sp, z: S.fvel.z / sp } : null;
+  const n = mode === 'patrol' ? spawnPoint(S.focus, 160, 320, null) : tank ? spawnPoint(S.focus, 140, 240, ahead) : spawnPoint(f, 95, 230, ahead);
+  if (!n) return null;
+  return placeAt(n, kind, mode, tank);
+}
 function tune(c){
-  const st = HX.G.stars;
+  const st = HX.G.stars, lv = running() ? HX.RUN.level : 0;
   // interceptors: a touch more top speed and grip than a civilian car (the vehicle module honours these)
-  // (the getaway car is 44 m/s and 1.5 grip, the fastest thing on the road; a police car 42 m/s and 1.5:
-  //  at 5 stars about 44 m/s and 1.57 - level with you, so it's driving and line of sight that lose them)
-  c.maxSpdMul = 1.0 + 0.01 * st;
-  c.gripMul = 1.0 + 0.01 * st;
+  // (the getaway car is 44 m/s and 1.5 grip, the fastest thing on the road; a police car 42 m/s and 1.5)
+  //
+  // In the heist, losing them is the point, so they stay a shade slower and it's driving and line of sight
+  // that shake them: 5 stars is about 44 m/s, level with you.
+  //
+  // In the escape run there is no losing them, so a car you simply out-run is no threat at all - the chase
+  // becomes a straight line and the level stops mattering. Here they close the gap instead: level with you
+  // by level 3, quicker from level 4, and by 10 they are faster than anything you can steal (48 m/s) and
+  // grip hard enough to stay with you through corners. Pressure comes from the chase, not from the spawner.
+  const k = lv || st;
+  c.maxSpdMul = 1.0 + (lv ? 0.013 : 0.01) * k;
+  c.gripMul = 1.0 + (lv ? 0.018 : 0.01) * k;
+}
+// the level moved on: every car already out there gets the new pace, or only the next spawns would feel it
+function retuneAll(){
+  for (const c of polCars()) if (!c.wreck && c.ai && c.ai.mode !== 'leave') tune(c);
 }
 function spawnTick(dt){
   const G = HX.G;
   S.spawnT -= dt;
   if (S.spawnT > 0) return;
-  const st = G.stars;
-  S.spawnT = st >= 3 ? rand(1.4, 2.6) : st > 0 ? rand(2.2, 4) : rand(4, 8);
+  const st = G.stars, run = running(), lv = run ? HX.RUN.level : 0;
+  // a gap in the run is a chance to breathe that the run is not meant to give you
+  S.spawnT = run ? (lv >= 3 ? rand(0.9, 1.8) : rand(1.5, 2.6)) : st >= 3 ? rand(1.4, 2.6) : st > 0 ? rand(2.2, 4) : rand(4, 8);
   if (G.step === 'intro' || (HX.cine && HX.cine.freezeWorld)) return;
   const units = polCars().filter(c => !c.wreck && c.ai.mode !== 'leave' && c.ai.mode !== 'block' && !(c.ai.mode === 'parked' && c.crew <= 0 && c.ai.abandoned));
-  const extra = running() ? Math.round(Math.max(0, HX.RUN.level - 5) * 1.5) : 0;
-  const want = st > 0 ? Math.max(1, WANT[st] - (lowQ() ? 1 : 0)) + extra : (lowQ() ? 1 : AMB);
-  // the escape run moved on a level: one unit of the old mix (js/chaos.js says which) drops back at a time, to make room
+  const extra = run ? Math.round(Math.max(0, lv - 4) * 1.6) : 0;
+  const want = st > 0 ? Math.max(1, (run ? RUN_WANT[st] : WANT[st]) - (lowQ() ? 1 : 0)) + extra : (lowQ() ? 1 : AMB);
+  // The escape run moved on a level: units of the old mix (js/chaos.js says which) drop back to make room.
+  // One a cycle was enough when a full fleet was six cars; the fleet is bigger now, and at that rate level 8
+  // still had SWAT trucks in it long after the army had taken over. A fleet already at strength clears two.
   if (running() && HX.CHAOS && HX.CHAOS.retire) {
-    const old = HX.CHAOS.retire(units, units.length >= want - 1);
-    if (old) { setLeave(old); units.splice(units.indexOf(old), 1); }
+    const rounds = units.length >= want ? 2 : 1;
+    for (let k = 0; k < rounds; k++) {
+      const old = HX.CHAOS.retire(units, units.length >= want - 1);
+      if (!old) break;
+      setLeave(old); units.splice(units.indexOf(old), 1);
+    }
   }
   let moving = 0; for (const c of HX.cars) if (!c.vspot) moving++;        // (parked cars don't count: the endless world has lots)
   if (units.length >= want || moving >= (lowQ() ? 24 : 34) + extra) return;
@@ -512,13 +586,20 @@ function assignRoles(){
   // the heavy units have one job each: a SWAT truck rams, a tank (js/chaos.js aims its gun) just comes at you
   for (const c of polCars()) { const k = c.v && c.v.vtype, r = k === 'swat' ? 'ram' : k === 'tank' ? 'tank' : null; if (r && c.ai.role !== r) { c.ai.role = r; c.ai.pit = null; } }
   const list = polCars().filter(c => !c.wreck && c.ai.mode === 'chase' && !(c.v && (c.v.vtype === 'swat' || c.v.vtype === 'tank'))).sort((a, b) => hyp(a.pos.x - tc.pos.x, a.pos.z - tc.pos.z) - hyp(b.pos.x - tc.pos.x, b.pos.z - tc.pos.z));
+  // the escape run keeps winding up past 5 stars, so the roles follow its level rather than the stars
+  const a = running() ? HX.RUN.level : st;
   list.forEach((c, i) => {
     let r = 'chase';
-    // 3 stars (a robbery): the lead car PITs now and then, one cuts you off; 4+: rams, a second interceptor, more PITs
-    if (i === 0 && st >= 3) r = 'pit';
-    else if (i === 1 && st >= 2) r = 'intercept';
-    else if (i === 2 && st >= 4) r = 'ram';
-    else if (i === 3 && st >= 4) r = 'intercept';
+    // In the heist, 3 stars (a robbery) is where the lead car starts PITting and one cuts you off.
+    // In the run they mean business from the start: trailing you in a line is not a chase, and it is
+    // what made level 1 feel like nothing. Someone is always trying to end it - cutting you off from
+    // level 1, PITting from 2, ramming from 3 - and the deeper the level the more of them at once.
+    if (i === 0 && a >= 3) r = 'pit';
+    else if (i === 1 && a >= 2) r = 'intercept';
+    else if (i === 2 && a >= 4) r = 'ram';
+    else if (i === 3 && a >= 4) r = 'intercept';
+    else if (i === 4 && a >= 5) r = 'pit';
+    else if (i === 5 && a >= 6) r = 'ram';
     if (c.ai.role !== r) { c.ai.role = r; c.ai.pit = null; }
   });
 }
@@ -1189,6 +1270,7 @@ function audioStop(){
 function hardReset(){
   S.heat = 0; S.hotT = -99; S.circle = null; S.seen = false; S.seenT = -99; S.escT = 0; S.unseenT = 0; S.disguise = false; S.idT = 0;
   S.blocks.length = 0; S.strips = []; S.spawnT = 3; S.rbT = 6; S.heliCD = 0; S.pitGap = 0; S.focus = null;
+  S.runLv = 0; S.openWant = 0; S.openT = 0; S.openTries = 0;
   removeHeli(); stripsSync();
 }
 function detectReset(){
@@ -1207,6 +1289,7 @@ function tick(dt){
   detectReset();
   if (G.phase !== 'play') { for (const c of HX.cars) if (polCar(c)) drive(c, BRAKE, dt); return; }
   escapeWanted();
+  openingTick(dt);
   syncStars();
   updateCrew(dt);
   S.shotCd -= dt; S.pitGap -= dt;
@@ -1391,7 +1474,11 @@ const HeistPolice = {
     HX.POL.state = S;
     HX.on('shot', onShot); HX.on('npchit', onNpcHit); HX.on('npcdown', onNpcDown);
     HX.on('carjack', onCarjack); HX.on('ride', onRide); HX.on('alarm', onAlarm); HX.on('crash', onCrash);
-    HX.on('start', () => { hardReset(); S.hadGetaway = false; S.seenCars = new WeakSet(); });
+    HX.on('start', () => {
+      hardReset(); S.hadGetaway = false; S.seenCars = new WeakSet();
+      // the escape run starts with them already behind you (openingTick places them once the roads exist)
+      if (HX.G.step === 'run' && HX.G.host) { S.openWant = 1 + Math.floor(Math.random() * 3); S.openT = 0; S.openTries = 0; }
+    });
     HX.on('menu', () => { hardReset(); S.hadGetaway = false; S.seenCars = new WeakSet(); });
   },
   ready(){},

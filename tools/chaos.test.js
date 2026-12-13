@@ -183,9 +183,11 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
     await ev2(A, () => document.getElementById('netGo').click());
     const go = await until2(B, () => window.HX.G.phase === 'play' && window.HX.G.step === 'run', 30000);
     check('online: the escape starts on both pages', !!go);
-    await ev2(A, () => { const HX = window.HX; HX.RUN.debugAdd(2900); window.__keep = setInterval(() => { for (const p of HX.G.players) { if (p.car) p.car.hp = p.car.maxHp; } }, 200); });
+    // level 9 from the table, not a baked-in score: the thresholds in js/run.js are tuning, and a
+    // literal here quietly stopped testing anything when they changed
+    await ev2(A, () => { const HX = window.HX; HX.RUN.debugAdd(Math.max(0, HX.RUN.LV[8] - HX.RUN.score + 5)); window.__keep = setInterval(() => { for (const p of HX.G.players) { if (p.car) p.car.hp = p.car.maxHp; } }, 200); });
     await H.sleep(800);       // (level 9 on the host's next step; mines only stay from level 8)
-    await ev2(A, () => { const HX = window.HX, c = HX.G.players[0].car || HX.G.players[0]; for (let i = 0; i < 3; i++) HX.CHAOS.debug.mine(c.pos.x + 20 + i * 8, c.pos.z + 12); HX.CHAOS.debug.ship(); });
+    await ev2(A, () => { const HX = window.HX, c = HX.G.players[0].car || HX.G.players[0]; for (let i = 0; i < 8; i++) HX.CHAOS.debug.mine(c.pos.x + 30 + i * 9, c.pos.z + 34); HX.CHAOS.debug.ship(); });
     await H.sleep(1500);
     await ev2(A, () => { const HX = window.HX, c = HX.G.players[0].car || HX.G.players[0]; HX.CHAOS.boom(c.pos.x + 25, 0.5, c.pos.z + 25, 6, 50); });
     const seen = await until2(B, () => { const C = window.HeistChaos.state; return C.net.mines.size >= 3 && C.net.air.size >= 1 && C.net.seen > 0 ? { mines: C.net.mines.size, air: C.net.air.size, booms: C.net.seen } : 0; }, 15000);

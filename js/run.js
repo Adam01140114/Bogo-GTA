@@ -11,8 +11,12 @@
 (function () {
 'use strict';
 let HX = null;
-const LV = [0, 80, 200, 380, 620, 950, 1400, 2000, 2800, 3900];        // score to reach each level
+// Score to reach each level. The gaps widen as you climb: a level is meant to be lived in, long enough that
+// the company it brings becomes the thing you are dealing with, not a stage you pass through. On survival
+// points alone that is roughly 110 s to level 2 and 75-90 s a level after, less when you drive like a maniac.
+const LV = [0, 220, 560, 1020, 1620, 2400, 3400, 4700, 6400, 8600];
 const PPS = [2, 3, 5, 7, 10, 13, 17, 22, 28, 40];                       // points a second at each level
+const MAXLV = 10;                                                       // and the stars on the HUD
 const NAMES = ['Patrol cars', 'Backup', 'The helicopter', 'Roadblocks', 'Spike strips', 'SWAT', 'Special forces', 'The army', 'Tanks and gunships', 'Total war'];
 const SUBS = ['Patrol cars', 'Backup', 'The helicopter', 'Roadblocks', 'Spike strips', 'SWAT: armoured trucks that ram', 'Special forces: black SUVs, and they shoot',
   'The army: jeeps with guns, mines on the road', 'Tanks and a gunship: shells and rockets', 'Total war: airstrikes. Good luck'];
@@ -39,8 +43,9 @@ function pop(text){
   R.pops.push({ text, t: 0 }); if (R.pops.length > 4) R.pops.shift();
 }
 function hudText(){
+  // (the level itself is the row of stars top-right: index.html hudTick)
   const mm = Math.floor(R.t / 60), ss = String(Math.floor(R.t % 60)).padStart(2, '0');
-  return 'Level ' + R.level + ' · ' + mm + ':' + ss + ' · ' + fmt(R.score) + ' pts';
+  return mm + ':' + ss + ' · ' + fmt(R.score) + ' pts';
 }
 function start(){
   R.active = true; R.t = 0; R.score = 0; R.scoreF = 0; R.level = 1; R.newBest = false; R.wrecked = 0; R.smashed = 0; R.near = 0; R.crashes = 0;
@@ -100,7 +105,7 @@ window.HeistRun = {
     el.style.cssText = 'position:fixed;left:50%;top:62px;transform:translateX(-50%);pointer-events:none;z-index:30;text-align:center;font:800 17px/1.35 system-ui,sans-serif;color:#ffe08a;text-shadow:0 2px 0 #1b1408,0 0 8px rgba(0,0,0,.6);display:none';
     document.body.appendChild(el); R.el = el;
     HX.RUN = {
-      get active(){ return R.active; }, get level(){ return R.level; }, get score(){ return R.score; }, get t(){ return R.t; }, LV, NAMES, SUBS,
+      get active(){ return R.active; }, get level(){ return R.level; }, get score(){ return R.score; }, get t(){ return R.t; }, LV, PPS, NAMES, SUBS, MAXLV,
       get combo(){ return R.combo; }, get comboT(){ return Math.max(0, R.comboT); },
       hud: hudText, start, stop, award, pop,
       summary: () => ({ score: R.score, best: R.best, newBest: R.newBest, t: R.t, level: R.level, wrecked: R.wrecked, smashed: R.smashed, near: R.near, crashes: R.crashes }),
@@ -114,7 +119,19 @@ window.HeistRun = {
       const ps = HX.G.host ? drivers() : local();
       const mine = ps.some((p) => p.car && (p.car === d.a || p.car === d.b)); if (!mine) return;
       const other = ps.some((p) => p.car === d.a) ? d.b : d.a;
-      R.crashes++; award(other && other.siren ? 60 : 25, other && other.siren ? 'Rammed a cop' : 'Big hit', d.pos);
+      // who drove into whom: only your own ramming pays. Otherwise a police PIT landing on you scored
+      // "Rammed a cop", and a chase good enough to catch you paid you to be caught.
+      const mycar = ps.find((p) => p.car === d.a || p.car === d.b), c = mycar && mycar.car;
+      let aggressor = true;
+      if (c && other) {
+        const fx = -Math.sin(c.h), fz = -Math.cos(c.h);
+        const dx = other.pos.x - c.pos.x, dz = other.pos.z - c.pos.z, dd = Math.hypot(dx, dz) || 1;
+        const into = (dx * fx + dz * fz) / dd;                  // 1 = they are straight ahead of you
+        aggressor = Math.abs(c.speed) > 9 && into > 0.25;
+      }
+      R.crashes++;
+      if (other && other.siren) { if (aggressor) award(60, 'Rammed a cop', d.pos); }
+      else award(25, 'Big hit', d.pos);
     });
     HX.on('menu', () => { R.active = false; });
   },

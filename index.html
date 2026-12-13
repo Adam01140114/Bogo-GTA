@@ -27,6 +27,8 @@ html,body{margin:0;height:100%;overflow:hidden;background:#101418;color:var(--cr
 .stars{position:absolute;right:14px;top:10px;font-size:26px;letter-spacing:2px;color:rgba(255,255,255,.2);text-shadow:0 2px 0 rgba(0,0,0,.4)}
 .stars b{color:var(--gold);font-weight:400;text-shadow:0 0 8px rgba(255,210,63,.7)}
 .stars.seen b{animation:blink .45s steps(2) infinite}
+.stars.ten{font-size:18px;letter-spacing:1px}                        /* ten of them (the escape run) still fit the corner */
+.stars.hot b{color:#ff5436;text-shadow:0 0 10px rgba(255,84,54,.85)} /* level 6+: it is no longer police cars */
 .cash{position:absolute;right:14px;top:46px;font-family:var(--display);font-size:24px;color:var(--money);text-shadow:0 2px 0 rgba(0,0,0,.5)}
 .lose{position:absolute;right:14px;top:80px;background:var(--panel);border-radius:10px;padding:6px 10px;font-weight:600;font-size:14px;min-width:150px;text-align:right}
 .lose.seen{color:#ff8a7a}
@@ -126,6 +128,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#101418;color:var(--cr
 #tPause{right:14px;top:14px;width:44px;height:44px;border-radius:12px!important}
 body.touch .hp{bottom:auto;top:132px;width:150px}
 body.touch .stars{top:64px;font-size:20px;letter-spacing:1px}      /* (under the pause button: the top row is full on a phone) */
+body.touch .stars.ten{font-size:13px;letter-spacing:0}             /* ten stars on a phone */
 body.touch .ammo{bottom:auto;top:96px;padding:4px 10px;min-width:0}
 body.touch .ammo b{font-size:22px}
 body.driving #tJump,body.driving #tReload,body.driving #tSwap{display:none}
@@ -2670,9 +2673,13 @@ function hudTick(p, dt){
   // stars, cash and the chase
   const wh = hook('HeistPolice', 'hud', HX, p);
   const seen = wh ? !!wh.seen : G.stars > 0 && (G.host ? G.missionT - G.lastSeen < 0.6 : G.loseLeft >= LOSE_T);
-  const st = clamp(G.stars | 0, 0, 5);
-  hset(p, 'stars', H.stars, 'html', '<b>' + '★'.repeat(st) + '</b>' + '★'.repeat(5 - st));
-  hset(p, 'starsC', H.stars, 'cls', 'stars' + (seen ? ' seen' : ''));
+  // The escape run has ten levels, so it gets ten stars; everywhere else keeps the five.
+  // From six they burn red: that is where it stops being police cars (js/chaos.js).
+  const inRun = G.step === 'run' && HX.RUN && HX.RUN.active;
+  const maxSt = inRun ? (HX.RUN.MAXLV || 10) : 5;
+  const st = inRun ? clamp(HX.RUN.level | 0, 0, maxSt) : clamp(G.stars | 0, 0, 5);
+  hset(p, 'stars', H.stars, 'html', '<b>' + '★'.repeat(st) + '</b>' + '★'.repeat(maxSt - st));
+  hset(p, 'starsC', H.stars, 'cls', 'stars' + (seen ? ' seen' : '') + (inRun ? ' ten' : '') + (inRun && st >= 6 ? ' hot' : ''));
   hset(p, 'cashH', H.cash, 'hide', !teamBags());
   hset(p, 'cash', H.cash, 'text', '$' + fmt(teamBags() * BAG_CASH));
   const left = G.host ? Math.max(0, Math.ceil(LOSE_T - (G.missionT - G.lastSeen))) : G.loseLeft;
