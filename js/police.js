@@ -1312,6 +1312,8 @@ function detectReset(){
 // ---------------------------------------------------------------- the host's tick (replaces HX.POL.tick)
 function tick(dt){
   const G = HX.G;
+  // the debug overlay can hold the AI still to look at a situation (js/pursuitdebug.js); cars still brake
+  if (HeistPolice.aiPaused) { for (const c of HX.cars) if (polCar(c)) drive(c, BRAKE, dt); return; }
   detectReset();
   if (G.phase !== 'play') { for (const c of HX.cars) if (polCar(c)) drive(c, BRAKE, dt); return; }
   const aiT0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0;
