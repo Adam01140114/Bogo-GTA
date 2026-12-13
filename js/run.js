@@ -58,6 +58,7 @@ function stop(){
 }
 function levelUp(lv){
   R.level = lv;
+  try { HX.fire('level', lv); } catch (e) { /* nothing */ }
   for (const p of local()) { try { HX.toastFor(p, 'Wanted level ' + lv, SUBS[lv - 1]); } catch (e) { /* nothing */ } }
   try { if (HX.sfx && HX.sfx.wave) HX.sfx.wave(); } catch (e) { /* nothing */ }
 }
