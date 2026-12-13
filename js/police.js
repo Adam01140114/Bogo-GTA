@@ -35,7 +35,8 @@ const S = {
   crewShotT: -99, shotCd: 0, seenCars: null, phase: '', remoteShots: new Map(),
   stats: { kinds: {}, pit: 0, pitHit: 0, rams: 0, crimes: 0, blocks: 0, strips: 0, pops: 0, spawned: 0, heli: 0, heliDown: 0, unloads: 0, cleared: 0, visChecks: 0, visMs: 0 },
   log: [], audio: null, guest: { e: 0 },
-  runLv: 0, openWant: 0, openT: 0, openTries: 0            // the escape run: level, and the cars that open it
+  runLv: 0, openWant: 0, openT: 0, openTries: 0,          // the escape run: level, and the cars that open it
+  bigT: -99, polList: null                                // when something big last happened; the pack, once a tick
 };
 function log(type, info){
   const G = HX.G;
@@ -349,6 +350,7 @@ function wreckTick(){
     if (c.kind !== 'police' && c.kind !== 'patrol') continue;
     if (!c.wreck || c._polWreck) continue;
     c._polWreck = true;
+    S.bigT = G.missionT;                 // the pacing director counts this as something happening
     // only the crew's doing counts: rammed by them just now, or shot up. Cops who wreck themselves
     // chasing (PITs, rams into walls) don't put more stars on the crew.
     const rammed = G.missionT - (c._crewRamT === undefined ? -99 : c._crewRamT) < 3;
@@ -524,10 +526,28 @@ function tune(c){
   c.maxSpdMul = 1.0 + sp * k;
   c.gripMul = 1.0 + gp * k;
   c.polBaseSpd = c.maxSpdMul;              // pursue() re-reads this instead of recomputing the old formula
+  c.polBaseGrip = c.gripMul;               // ...and driveUnit scales this one by what is under the wheels
 }
 // the level moved on: every car already out there gets the new pace, or only the next spawns would feel it
 function retuneAll(){
   for (const c of polCars()) if (!c.wreck && c.ai && c.ai.mode !== 'leave') tune(c);
+}
+// What the chase currently looks like, for the pacing director (js/pursuit.js): how hurt the car is, how
+// many of them are on top of you, and how long since anything big happened.
+function situation(){
+  const G = HX.G, p = G.players.find((q) => !q.down) || G.players[0];
+  const car = p && p.car;
+  let near = 0;
+  if (car) for (const c of (S.polList || [])) {
+    if (c.wreck || !c.ai || c.ai.mode === 'patrol' || c.ai.mode === 'leave') continue;
+    if (hyp(c.pos.x - car.pos.x, c.pos.z - car.pos.z) < 60) near++;
+  }
+  return {
+    level: running() ? HX.RUN.level : G.stars,
+    hp01: car && car.maxHp ? clamp(car.hp / car.maxHp, 0, 1) : 1,
+    nearUnits: near,
+    sinceBig: G.missionT - (S.bigT || -99),
+  };
 }
 function spawnTick(dt){
   const G = HX.G;
@@ -651,6 +671,9 @@ function unload(c){
 function driveUnit(c, dt){
   const G = HX.G, ai = c.ai, st = G.stars;
   ai.t = (ai.t || 0) + dt;
+  // what this vehicle keeps of its grip once it is off the road (js/pursuit.js): a sedan scrabbles, the
+  // army's jeep barely notices, so leaving the road is a real choice rather than a free escape
+  if (PUR && c.polBaseGrip !== undefined) c.gripMul = PUR.gripFor(c, c.polBaseGrip, dt);
   if (c.wreck) { drive(c, BRAKE, dt); return; }
   // a patrol car with no stars is kind 'patrol' (the AI partner only shoots at 'police' cars)
   const calm = st === 0 || ai.mode === 'leave';
@@ -754,6 +777,9 @@ function pursue(c, dt){
     return;
   }
   const tc = T.car, fx = fwdX(tc), fz = fwdZ(tc), rx = Math.cos(tc.h), rz = -Math.sin(tc.h);
+  // during a breather the police work from the last place they saw you rather than from where you are, so a
+  // unit coming from a distance arrives somewhere you have already left (js/pursuit.js believedPos)
+  const believe = PUR && running() ? PUR.believedPos(tc) : null;
   const vx = fx * tc.speed, vz = fz * tc.speed, tsp = Math.abs(tc.speed);
   const dx = c.pos.x - tc.pos.x, dz = c.pos.z - tc.pos.z, d = hyp(dx, dz);
   const along = dx * fx + dz * fz, side = dx * rx + dz * rz, hdiff = Math.abs(wrap(c.h - tc.h));
@@ -779,7 +805,7 @@ function pursue(c, dt){
       P.t -= dt;
       s = { thr: 1, steer: -sideSign * 0.85, hand: false };
       if (!P.done && d < 3.9) {
-        P.done = true; S.stats.pitHit++;
+        P.done = true; S.stats.pitHit++; S.bigT = G.missionT;
         spinCar(tc, sideSign);
         c.speed *= 0.85;
         log('pit-contact', { id: c.id, car: tc.id });
@@ -812,7 +838,8 @@ function pursue(c, dt){
     // they corner; js/pursuit.js predicts a point this car can actually reach, offset onto each driver's own
     // line so a pack arrives spread out rather than all through the same gap.
     let gx, gz;
-    if (PUR) { const q = PUR.predict(c, tc, ai.copDrv, d); gx = q.x; gz = q.z; }
+    if (believe && PUR.searching() && d > 50) { gx = believe.x; gz = believe.z; }
+    else if (PUR) { const q = PUR.predict(c, tc, ai.copDrv, d); gx = q.x; gz = q.z; }
     else { const lead = clamp(d / 35, 0.15, 1.4); gx = tc.pos.x + vx * lead; gz = tc.pos.z + vz * lead; }
     s = see && d < 55 ? steerTo(c, gx, gz, 45, dt) : followTo(c, gx, gz, 45, dt);
     // right behind: shove them
@@ -1313,7 +1340,7 @@ function audioStop(){
 function hardReset(){
   S.heat = 0; S.hotT = -99; S.circle = null; S.seen = false; S.seenT = -99; S.escT = 0; S.unseenT = 0; S.disguise = false; S.idT = 0;
   S.blocks.length = 0; S.strips = []; S.spawnT = 3; S.rbT = 6; S.heliCD = 0; S.pitGap = 0; S.focus = null;
-  S.runLv = 0; S.openWant = 0; S.openT = 0; S.openTries = 0;
+  S.runLv = 0; S.openWant = 0; S.openT = 0; S.openTries = 0; S.bigT = -99;
   removeHeli(); stripsSync();
 }
 function detectReset(){
@@ -1336,7 +1363,7 @@ function tick(dt){
   const aiT0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0;
   escapeWanted();
   openingTick(dt);
-  if (PUR) PUR.pacingTick(dt, running() ? HX.RUN.level : G.stars);
+  if (PUR) PUR.pacingTick(dt, situation());
   S.polList = polCars();                 // one pass, shared by separation and the overlay
   syncStars();
   updateCrew(dt);

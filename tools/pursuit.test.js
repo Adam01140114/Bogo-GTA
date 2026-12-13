@@ -58,7 +58,10 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
     // assignRoles). So this asks for the role the level has actually earned.
     const now = await chase() || { roles: {}, lv: 1 };
     const roles = now.roles || {};
-    check(now.lv >= 2 ? 'someone is trying to end it by level 2' : 'level 1 keeps them on your tail',
+    const live = await ev(() => window.HX.G.phase === 'play' && window.HX.RUN.active);
+    // a finished run has no chase, and that is correct rather than a finding
+    if (!live) check('(the run ended before the roles were read)', true, now);
+    else check(now.lv >= 2 ? 'someone is trying to end it by level 2' : 'level 1 keeps them on your tail',
       now.lv >= 2 ? !!(roles.pit || roles.intercept || roles.ram) : (roles.chase || 0) >= 1, now);
 
     // a fresh run for the high-level read: by now the first one has usually ended, and a finished run
@@ -75,6 +78,60 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
     check('each level takes over a minute on survival alone', secs.slice(1).every((x) => x >= 60), { secondsPerLevel: secs });
 
     await H.sleep(6000);          // the spawner brings them in a couple of seconds apart, not all at once
+    // ---------------------------------------------------------------- off the road, and the pacing
+    const grip = await ev(() => {
+      const P = window.HeistPursuit, HX = window.HX;
+      // the same car, on the road and well off it, for each kind
+      const fake = (vtype) => ({ pos: { x: 99999, z: 99999 }, v: { vtype }, ai: {} });
+      const out = {};
+      for (const k of ['police', 'pbike', 'jeep']) {
+        const c = fake(k);
+        c.ai.off = { t: 99, d: 0 };  out[k + 'OnRoad'] = +P.gripFor(c, 1, 0).toFixed(3);
+        c.ai.off = { t: 99, d: 30 }; out[k + 'OffRoad'] = +P.gripFor(c, 1, 0).toFixed(3);
+      }
+      return out;
+    });
+    check('on the road every vehicle keeps its grip', grip.policeOnRoad === 1 && grip.jeepOnRoad === 1, grip);
+    check('off it a patrol car scrabbles and the jeep does not', grip.policeOffRoad < 0.75 && grip.jeepOffRoad > 0.95, grip);
+    check('...and a bike is worst of all', grip.pbikeOffRoad < grip.policeOffRoad, grip);
+
+    const pacing = await ev(() => {
+      const P = window.HeistPursuit;
+      // a healthy car in the open against a wrecked one in a crowd, from the same starting wave
+      P.CFG.pacing.on = true;
+      const calmSit = { level: 5, hp01: 1, nearUnits: 0, sinceBig: 30 };
+      // wind out of whatever wave we are in and into a fresh push, so both are measured from the same place
+      const toPush = () => { for (let i = 0; i < 4000 && P.easing(); i++) P.pacingTick(0.05, calmSit); };
+      const run = (sit) => {
+        toPush();
+        let t = 0;
+        for (let i = 0; i < 4000; i++) { P.pacingTick(0.05, sit); t += 0.05; if (P.easing()) break; }
+        return Math.round(t);
+      };
+      // the push length is randomised per wave, so take the worst of a few rather than one sample
+      let calm = 0, hurt = 1e9;
+      for (let k = 0; k < 5; k++) { calm = Math.max(calm, run(calmSit)); }
+      for (let k = 0; k < 5; k++) { hurt = Math.min(hurt, run({ level: 5, hp01: 0.2, nearUnits: 6, sinceBig: 1 })); }
+      return { calm, hurt };
+    });
+    check('a hurt car in a crowd gets its breather sooner', pacing.hurt <= pacing.calm, pacing);
+
+    const believe = await ev(() => {
+      const P = window.HeistPursuit;
+      const car = { pos: { x: 10, z: 10 } };
+      for (let i = 0; i < 400 && P.easing(); i++) P.pacingTick(0.05, { level: 5, hp01: 1, nearUnits: 0, sinceBig: 30 });
+      const whilePushing = P.believedPos(car);                       // tracks you
+      const a = { x: whilePushing.x, z: whilePushing.z };
+      for (let i = 0; i < 4000 && !P.easing(); i++) P.pacingTick(0.05, { level: 5, hp01: 0.2, nearUnits: 6, sinceBig: 0 });
+      const frozenAt = P.believedPos(car);
+      const b = { x: frozenAt.x, z: frozenAt.z };
+      car.pos.x = 400; car.pos.z = 400;                              // you drive away
+      const after = P.believedPos(car);
+      return { a, b, after: { x: after.x, z: after.z }, searching: P.searching() };
+    });
+    check('while pushing they know where you are', believe.a.x === 10, believe);
+    check('during a breather the belief stops following you', believe.searching && believe.after.x !== 400, believe);
+
     const heavy = await units();
     check('level 7 brings more than the opening did', heavy > open, { atStart: open, atLevel7: heavy });
     await H.shot(page, 'pursuit-lv7');

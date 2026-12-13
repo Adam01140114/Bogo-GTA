@@ -291,6 +291,37 @@ function easeForObstacle(c, s, dt){
   return { thr: s.thr > 0 ? s.thr * keep : s.thr, steer: s.steer, hand: s.hand };
 }
 
+// ================================================================ off the road (sections 7 and 11)
+// The physics has no notion of what is under a car - grip is the same on tarmac and in a field, for the
+// player too, and changing that would touch every vehicle in the game. The police have their own grip
+// multiplier though, so this is the honest half: how much of it each kind keeps once it leaves the road.
+// A patrol sedan scrabbles, a bike is worse, the army's jeep barely notices.
+const OFFROAD = { police: 0.70, pbike: 0.58, suv: 0.94, jeep: 0.97, swat: 0.80, tank: 0.92 };
+const OFFROAD_AT = 7;        // metres from the nearest road before any of this applies
+
+// How far off the road this car is, asked a couple of times a second rather than every frame.
+function offRoad(c, dt){
+  const O = c.ai.off || (c.ai.off = { t: 0, d: 0 });
+  O.t -= dt;
+  if (O.t > 0) return O.d;
+  O.t = 0.4;
+  try {
+    const r = HX.roads && HX.roads.nearestRoad ? HX.roads.nearestRoad(c.pos.x, c.pos.z) : null;
+    O.d = r ? hyp(c.pos.x - r.x, c.pos.z - r.z) : 0;
+  } catch (e) { O.d = 0; }
+  return O.d;
+}
+// the grip multiplier this car should have right now, given where it is
+function gripFor(c, base, dt){
+  const d = offRoad(c, dt);
+  if (d < OFFROAD_AT) return base;
+  const k = OFFROAD[(c.v && c.v.vtype) || 'police'];
+  if (k === undefined || k >= 1) return base;
+  // eases in over the first few metres rather than switching at a line
+  const t = clamp((d - OFFROAD_AT) / 10, 0, 1);
+  return base * (1 - (1 - k) * t);
+}
+
 // ================================================================ separation (section 17)
 // a nudge away from whoever is too close, so a pack spreads over the road instead of stacking on one point
 function separate(c, others, s){
@@ -313,19 +344,48 @@ function separate(c, others, s){
 // A chase that is flat out forever stops reading as a chase. This runs waves: pressure, a breather, then
 // back harder. It never ends the pursuit and never touches the player's controls - it only decides how
 // many units the director is allowed to keep on you, and how fast replacements arrive.
-const W = { wave: 'push', t: 0, next: 0 };
-function pacingTick(dt, level){
-  const P = CFG.pacing;
-  if (!P.on || level < P.minLevel) { W.wave = 'push'; W.t = 0; TEL.wave = 'push'; return; }
+const W = { wave: 'push', t: 0, next: 0, known: null };
+// `sit` is what the chase currently looks like: { level, hp01, nearUnits, sinceBig }. A timer alone gives
+// the same rhythm whatever is happening, so this lets the situation bring the next change forward - never
+// push it back, because a breather you have earned should not be taken away.
+function pacingTick(dt, sit){
+  const P = CFG.pacing, level = (sit && sit.level) || 0;
+  if (!P.on || level < P.minLevel) { W.wave = 'push'; W.t = 0; TEL.wave = 'push'; TEL.waveT = 0; return; }
   W.t += dt;
-  if (W.t >= W.next) {
+
+  let want = W.next;
+  if (sit) {
+    if (W.wave === 'push') {
+      // a hurt car, a crowd, or something big that just happened: let them breathe sooner
+      let urge = 0;
+      if (sit.hp01 < 0.35) urge += 0.35;
+      else if (sit.hp01 < 0.6) urge += 0.15;
+      if (sit.nearUnits >= 5) urge += 0.2;
+      if (sit.sinceBig < 3) urge += 0.25;
+      want = W.next * clamp(1 - urge, 0.35, 1);
+    } else if (sit.hp01 > 0.75 && sit.sinceBig > 6) {
+      want = W.next * 0.7;       // healthy again and nothing has happened: back to it
+    }
+  }
+
+  if (W.t >= want) {
     W.wave = W.wave === 'push' ? 'ease' : 'push';
     const r = W.wave === 'push' ? P.pushFor : P.easeFor;
     W.next = rnd(r[0], r[1]);
     W.t = 0;
+    if (W.wave === 'push') W.known = null;        // they have you again
   }
-  TEL.wave = W.wave; TEL.waveT = Math.round((W.next - W.t) * 10) / 10;
+  TEL.wave = W.wave; TEL.waveT = Math.round(Math.max(0, want - W.t) * 10) / 10;
 }
+// Where the police believe you are (section 15). While they are pushing, that is wherever you actually are -
+// the run's premise is that they are on you. During a breather it freezes at the last place they saw you,
+// so units arriving from a distance converge on somewhere you have already left. It is the difference
+// between a chase letting up and a chase pretending to.
+function believedPos(tc){
+  if (W.wave === 'push' || !W.known) W.known = { x: tc.pos.x, z: tc.pos.z };
+  return W.known;
+}
+const searching = () => W.wave === 'ease' && !!W.known;
 const easing = () => W.wave === 'ease';
 const unitScale = () => easing() ? CFG.pacing.easeUnits : 1;
 const spawnScale = () => easing() ? CFG.pacing.easeSpawnMul : 1;
@@ -335,6 +395,7 @@ window.HeistPursuit = {
   frame(){},
   CFG, PRESETS, applyPreset,
   driver, apply, recover, recyclable, separate, predict, probe, easeForObstacle,
+  gripFor, offRoad, believedPos, searching,
   pacingTick, easing, unitScale, spawnScale,
   TEL, reject,
   resetTelemetry(){

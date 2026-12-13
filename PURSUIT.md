@@ -89,6 +89,32 @@ Pressure for 26–40 s, then 7–13 s where fewer units are kept on you and rein
 It never ends the pursuit and never touches your controls — it only sets how many units the director may keep
 nearby. Off below level 2, where the chase is already gentle.
 
+It reads the situation rather than only a clock. A hurt car, a crowd on top of you, or something big having
+just happened all bring the breather forward; being healthy again with nothing happening brings the pressure
+back sooner. The situation can only ever pull the next change *earlier* — a breather you have earned is
+never taken away. Measured: a healthy car in the open waits about 39 s for its breather, a wrecked one in a
+crowd about 11 s.
+
+### What the police believe (`believedPos()`, section 15)
+While they are pushing, they know where you are — that is the run's premise. During a breather their belief
+**freezes at the last place they saw you**, so units arriving from a distance converge on somewhere you have
+already left. That is the difference between a chase letting up and a chase pretending to, and it is where
+the run gets §15's searching state without contradicting itself. The belief refreshes the moment the wave
+turns back to pressure.
+
+### Off the road (`gripFor()`, sections 7 and 11)
+The physics has no notion of what is under a car — grip is identical on tarmac and in a field, for the player
+too — and changing that would touch every vehicle in the game. The police have their own grip multiplier,
+so this is the honest half of it: how much each kind keeps once it is more than 7 m from a road, eased in
+over the next ten rather than switched at a line.
+
+| | patrol car | bike | SWAT | tank | SUV | jeep |
+|---|---|---|---|---|---|---|
+| grip kept off-road | 0.70 | 0.58 | 0.80 | 0.92 | 0.94 | 0.97 |
+
+So leaving the road is a real choice: it shakes a patrol car and loses a bike, and the army's jeep barely
+notices. The road query runs twice a second per car, not per frame.
+
 ### Prediction (`predict()`)
 Aim where this car can actually get to: lead time from its *own* speed and the distance, capped at 2.2 s,
 scaled by the driver's aggression, and offset onto that driver's own line. Chasing your exact position made a
@@ -167,16 +193,18 @@ trustworthy metric and is not used as one. Proximity, spawn validity, recovery r
 
 - **Nobody has played it.** Every number here is machine-measured. Whether the chase is *fun* — the brief's
   actual test — needs a person driving.
-- **No off-road navigation.** Police follow the road graph. A player who leaves the road entirely is followed
-  by local steering alone, and a sedan has no more trouble on grass than an SUV does. §7's off-road tier and
-  §11's terrain differences are not implemented.
+- **Off-road is grip only, not navigation.** Police still route by the road graph; off it they fall back to
+  local steering. What *is* implemented is the handling difference (above), so a sedan genuinely struggles
+  where a jeep does not. True off-road pathfinding is not there, and the player's own car is unaffected by
+  terrain because that lives in the shared physics.
 - **The vehicle roster is short of the brief.** Patrol car, bike, SWAT truck, SUV, army jeep, tank and the
   helicopter are real and distinct. A highway interceptor and an armoured van are not in, and would need
   models rather than only stats to avoid being cosmetic.
 - **Awareness is binary in the run.** The heist has a proper search circle and a seen/unseen distinction; the
   run pins you as always-seen because that is its premise. §15's searching and reacquiring states therefore
   only really exist in the heist.
-- **Pacing is time-based.** The wave runs on a timer, not on the signals §13 lists (your car's condition,
-  recent collision intensity, how much room you have). It feels right but it is not reading the situation.
+- **Pacing reads three signals, not six.** It uses your car's condition, how many units are on top of you,
+  and how long since something big. It does not read how much room you have to manoeuvre or the intensity of
+  recent collisions as distinct from their recency.
 - **Helicopter and roadblocks are untouched** by this work. They predate it and are good, but they are not
   wired into the pacing director, so a breather can arrive with a helicopter still overhead.
