@@ -87,9 +87,14 @@ function drive(c, s, dt){
   // stuck works its way out (js/pursuit.js recover), a pack spreads across the road instead of stacking on
   // one point (separate), and no two officers drive the same line (apply, from their personality).
   if (PUR && c.ai && !s.hand && !c.wreck) {
-    s = PUR.recover(c, s, dt);
+    // order matters: recovery reads the raw intent (easing it first would hide that the car is trying to
+    // move and stop the stuck timer ever starting), and easing goes last so it can only ever lift off
+    const r = PUR.recover(c, s, dt);
+    const recovering = r !== s;
+    s = r;
     if (S.polList && S.polList.length > 1) s = PUR.separate(c, S.polList, s);
     s = PUR.apply(c.ai.copDrv, s, dt, HX.G.missionT || 0);
+    if (!recovering) s = PUR.easeForObstacle(c, s, dt);   // a car digging itself out is not lifting off
   }
   const thr = s.thr, steer = clamp(s.steer, -1, 1), hand = !!s.hand;
   HX.VEH.drive(c, thr, steer, hand, dt);
@@ -803,9 +808,12 @@ function pursue(c, dt){
     s = steerTo(c, tc.pos.x + fx * 3, tc.pos.z + fz * 3, clamp(d * 0.5, 6, 20), dt);
   }
   if (!s) {
-    // plain pursuit, leading them a little (more when far)
-    const lead = clamp(d / 35, 0.15, 1.4);
-    const gx = tc.pos.x + vx * lead, gz = tc.pos.z + vz * lead;
+    // Plain pursuit. Aiming at where they are now makes a tail that swings in behind and then saws about as
+    // they corner; js/pursuit.js predicts a point this car can actually reach, offset onto each driver's own
+    // line so a pack arrives spread out rather than all through the same gap.
+    let gx, gz;
+    if (PUR) { const q = PUR.predict(c, tc, ai.copDrv, d); gx = q.x; gz = q.z; }
+    else { const lead = clamp(d / 35, 0.15, 1.4); gx = tc.pos.x + vx * lead; gz = tc.pos.z + vz * lead; }
     s = see && d < 55 ? steerTo(c, gx, gz, 45, dt) : followTo(c, gx, gz, 45, dt);
     // right behind: shove them
     if (see && d < 9 && along < 0) s.thr = 1;

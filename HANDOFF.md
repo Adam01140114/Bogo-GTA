@@ -95,6 +95,9 @@ The tests in `tools/` start their own server on a free port (see §7).
 | `js/world.js`, `js/worldlook.js`, `js/regions.js`, `js/city.js` | the big world (layout, look, regions) + the town |
 | `js/vehicles.js`, `js/cars.js` | physics, collisions, props, bikes, traffic, vehicle models |
 | `js/police.js` | wanted level, search area, helicopter, police AI |
+| `js/pursuit.js` | how the chase feels: config and presets, driver personalities, stuck recovery, separation, pacing, prediction, obstacle probing, telemetry. Steers nothing — see [`PURSUIT.md`](PURSUIT.md) |
+| `js/pursuitdebug.js` | the pursuit overlay (F9, or `?debug=pursuit`); renders nothing while closed |
+| `js/radio.js` | dispatch chatter answering real pursuit events |
 | `js/interiors.js`, `js/characters.js`, `js/cinema.js`, `js/art.js`, `js/life.js` | house/bank, characters, cutscenes/music, sky/lighting, pedestrians |
 | `js/mapui.js` | the pause-menu map (M), pins, the blue route on the minimap (`HX.map`) |
 | `js/race.js` | Acorn Speedway: its look, AI racers, the race and lap timer (`HX.race`) |

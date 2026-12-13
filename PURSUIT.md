@@ -1,0 +1,182 @@
+# The pursuit system
+
+How the police chase works, where each part lives, what every knob does, and what is still weak.
+
+The chase is the game. Everything here exists to make a run feel like a chase from the first second to the
+last, without becoming either a formality or a mugging.
+
+---
+
+## 1. Where things live
+
+| File | Owns |
+|---|---|
+| `js/police.js` | The wanted level, spawning, roles, and the driving itself. The oldest and largest part. |
+| `js/pursuit.js` | How the chase *feels*: the config, driver personalities, stuck recovery, separation, pacing, prediction, obstacle probing, telemetry. Steers nothing. |
+| `js/pursuitdebug.js` | The development overlay. Renders nothing while closed. |
+| `js/radio.js` | Dispatch chatter: short fictional lines answering real events. |
+| `js/chaos.js` | The heavy units from level 6 (SWAT, SUVs, jeeps, tanks, gunships, mines, airstrikes) and which mix each level sends. |
+| `js/run.js` | The escape run: score, the ten levels, and what each one is called. |
+| `js/traffic.js` | Civilian driving — and off-duty patrol cars, which matters (see §6). |
+
+The split is deliberate: `police.js` decides *what a car does*, `pursuit.js` decides *how hard, how well and
+how often*. That means the feel can be tuned, tested and read without going near the steering code.
+
+---
+
+## 2. The two modes
+
+The same police serve two games, and they want opposite things.
+
+**The heist** is GTA: you are meant to be able to lose them. Line of sight matters, a search circle shrinks
+around your last known position, and the police are deliberately a shade *slower* than you so a clean escape
+is a reward for driving well.
+
+**The escape run** is Smashy Road: there is no losing them. Here the same tuning made the chase a formality —
+a straight line away from cars that could never catch you. Measured before this work, the nearest unit over
+30 seconds of flat-out driving sat **208 m** back.
+
+So anything run-specific is gated behind `running()` and reads its numbers from `CFG`, while the heist keeps
+its own gentler tables. Both are tested (`tools/police.test.js` covers the heist, `tools/pursuit.test.js` the
+run).
+
+---
+
+## 3. What a police car does each tick
+
+1. `assignRoles()` hands out jobs by distance: the nearest may PIT, the next cuts you off, a third rams.
+   Vehicles with one job keep it — a SWAT truck rams, a tank just comes at you, a bike never does either.
+2. `driveUnit()` picks a behaviour for the car's mode (patrol, search, chase, parked, leave, block).
+3. `pursue()` produces a steering intent: a PIT setup, a ram line, an interception, or plain pursuit aimed at
+   a **predicted** point rather than where you are now.
+4. `drive()` is the single funnel every intent passes through, and it applies three things to all of them:
+   - **recovery** — the staged way out of being stuck,
+   - **separation** — a nudge away from whoever is too close,
+   - **personality** — this driver's precision and aggression.
+
+Putting those three in `drive()` rather than at each call site is why they apply to *every* police car,
+including ones in modes nobody thought about.
+
+---
+
+## 4. The parts
+
+### Personalities (`driver()`, `apply()`)
+Each officer rolls an archetype — steady, aggressive, veteran, reckless, cautious — and bounded traits from
+it. Traits shade the steering: precision smears the line with a slow wobble unique to that driver, aggression
+leans on the throttle, braking confidence decides how early they lift for an obstacle, patience and recovery
+set how long they persist before trying something else.
+
+Rolls are pulled toward the middle (two samples averaged), so most officers are ordinary and the extremes are
+rare enough to be worth noticing. Mistakes are not scripted: a reckless driver overcooks a corner because
+their precision is genuinely worse, not because something decided it was time for a crash.
+
+### Stuck recovery (`recover()`)
+Six stages, escalating only when the previous one has had its chance: re-aim, try a different line, reverse,
+re-route, drop the role, recycle the car. A cooldown between stages stops it oscillating, and the whole thing
+resets the instant the car is moving again.
+
+Recycling only happens **more than 90 m away and out of view**. A car wedged in front of you stays wedged —
+that is the honest outcome, and better than watching one vanish.
+
+### Separation (`separate()`)
+A nudge away from any police car within 7.5 m, turned into steering in the car's own frame. The pack spreads
+across a road instead of stacking on one point. It is deliberately weak: police-on-police collisions are good
+when the physics produces them, and this only stops the degenerate case where six cars want the same metre.
+
+### Pacing (`pacingTick()`)
+Pressure for 26–40 s, then 7–13 s where fewer units are kept on you and reinforcements come slower, then back.
+It never ends the pursuit and never touches your controls — it only sets how many units the director may keep
+nearby. Off below level 2, where the chase is already gentle.
+
+### Prediction (`predict()`)
+Aim where this car can actually get to: lead time from its *own* speed and the distance, capped at 2.2 s,
+scaled by the driver's aggression, and offset onto that driver's own line. Chasing your exact position made a
+tail that swung in behind and then sawed about as you cornered.
+
+### Obstacle probing (`probe()`, `easeForObstacle()`)
+One short ray up the road, four or five times a second, asking only "is something solid close ahead". If so,
+the throttle eases by how confident this driver is on the brakes. Breakable things (fences, bins) are not in
+the collision world this asks, so they correctly read as clear road — which is the distinction §6 wants.
+
+---
+
+## 5. Configuration
+
+Everything is in `CFG` in `js/pursuit.js`. Presets: `relaxed`, `arcade` (production default), `hard`,
+`chaos`, `stress`. Switch live from the debug overlay, or `HeistPursuit.applyPreset('hard')` in the console.
+
+The numbers worth knowing:
+
+| Knob | Default | What it does |
+|---|---|---|
+| `unitsByStar` | `[0,2,3,4,6,7]` | Units in the run, by star (1–5) |
+| `unitsPerLevelOver4` | `1.6` | ...plus this many per level past 4 |
+| `maxUnits` | `16` | Hard ceiling whatever the level says |
+| `runSpeedPerLevel` | `0.013` | Speed over a civilian car, per level |
+| `runGripPerLevel` | `0.018` | Grip, likewise |
+| `roleIntercept / rolePit / roleRam` | `2 / 3 / 4` | Level each role starts |
+| `openingUnits` | `[1,3]` | Cars already behind you when a run starts |
+| `stuckAfter` | `1.1 s` | Not moving while asking for throttle |
+| `recycleAfter` | `9 s` | Stuck, far away, unseen: recycle |
+| `separation` | `7.5 m` | Start pushing apart inside this |
+| `pacing.pushFor / easeFor` | `26–40 s / 7–13 s` | The wave |
+
+---
+
+## 6. Things that bit, so they are written down
+
+**`ai.drv` belongs to `js/traffic.js`.** Police personalities were stored there first and traffic — which
+drives off-duty patrol cars — read them as its own driver and threw on `D.p.look` several times a run. It only
+ever appeared in one suite and never in isolation. The police field is `ai.copDrv`. Traffic's catch now logs
+which car, what kind, what mode and the top of the stack, which is what found it.
+
+**`pursue()` rewrote `maxSpdMul` every frame** from the heist formula, throwing away whatever `tune()` had
+just worked out. The run's faster police were only faster until their next frame. It now reads
+`c.polBaseSpd`.
+
+**Being rammed used to pay you.** Any crash involving a police car scored "Rammed a cop", so a PIT landing on
+*you* was worth 60 points and the better the police got the faster your level climbed. Only your own ramming
+counts now, judged by your speed and whether they were ahead of you.
+
+**Tests with baked-in numbers stop testing anything.** `chaos.test.js` reached level 9 with
+`debugAdd(2900)`, a literal from the old thresholds. Re-paced, 2900 is level 5, and the online test quietly
+stopped exercising mines and gunships while still passing. It reads `RUN.LV` now.
+
+---
+
+## 7. Measuring it
+
+```
+node tools/pursuit.test.js            the run's chase: opening, gap, roles, pacing, stars
+node tools/acceptance.test.js         the acceptance criteria, measured
+SOAK=30 node tools/acceptance.test.js ...plus a 30-minute continuous pursuit
+node tools/survive.test.js            survival and average police distance, for comparing tunings
+```
+
+`tools/survive.test.js` exists to compare tunings: it reports the average distance of the nearest unit, which
+is the number that actually says whether a chase is happening.
+
+**Caveat on every automated number here:** the autopilot is an indifferent driver in the endless world —
+about 1–2 m/s average in both the baseline and the current build. Survival time is therefore not a
+trustworthy metric and is not used as one. Proximity, spawn validity, recovery rate and frame cost are.
+
+---
+
+## 8. What is still weak
+
+- **Nobody has played it.** Every number here is machine-measured. Whether the chase is *fun* — the brief's
+  actual test — needs a person driving.
+- **No off-road navigation.** Police follow the road graph. A player who leaves the road entirely is followed
+  by local steering alone, and a sedan has no more trouble on grass than an SUV does. §7's off-road tier and
+  §11's terrain differences are not implemented.
+- **The vehicle roster is short of the brief.** Patrol car, bike, SWAT truck, SUV, army jeep, tank and the
+  helicopter are real and distinct. A highway interceptor and an armoured van are not in, and would need
+  models rather than only stats to avoid being cosmetic.
+- **Awareness is binary in the run.** The heist has a proper search circle and a seen/unseen distinction; the
+  run pins you as always-seen because that is its premise. §15's searching and reacquiring states therefore
+  only really exist in the heist.
+- **Pacing is time-based.** The wave runs on a timer, not on the signals §13 lists (your car's condition,
+  recent collision intensity, how much room you have). It feels right but it is not reading the situation.
+- **Helicopter and roadblocks are untouched** by this work. They predate it and are good, but they are not
+  wired into the pacing director, so a breather can arrive with a helicopter still overhead.

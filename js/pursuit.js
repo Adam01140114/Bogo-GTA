@@ -20,6 +20,7 @@
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const hyp = Math.hypot;
 let HX = null;
+let rayA = null, rayB = null;        // scratch for the obstacle probe: allocating per call would churn
 
 // ================================================================ configuration (section 26)
 // One place for every number the chase is made of. Presets below change the feel without touching code.
@@ -240,6 +241,56 @@ function recyclable(c, dist, inView){
   return yes;
 }
 
+// ================================================================ prediction (section 7)
+// Chasing the exact spot a car is in right now produces a tail that swings in behind and then saws left and
+// right as the target corners. Aim instead at where they can be reached, bounded by what this car can
+// actually do, and give each driver their own line into it so a pack does not converge on one point.
+function predict(c, tc, d, dist){
+  const tvx = -Math.sin(tc.h) * tc.speed, tvz = -Math.cos(tc.h) * tc.speed;
+  const myS = Math.max(6, Math.abs(c.speed));
+  // time to reach them at the speed this car is actually doing, capped so nobody aims at next week
+  let lead = clamp(dist / myS, 0.15, 2.2);
+  // a cautious driver hangs back, an aggressive one cuts the corner
+  if (d) lead *= clamp(0.75 + d.aggression * 0.3, 0.6, 1.35);
+  // their own line: offset across the target's path, steady per driver rather than jittering
+  const rx = Math.cos(tc.h), rz = -Math.sin(tc.h);
+  const off = d ? d.bias * Math.min(3.2, d.gap * 0.22) : 0;
+  return { x: tc.pos.x + tvx * lead + rx * off, z: tc.pos.z + tvz * lead + rz * off, lead };
+}
+
+// ================================================================ what is in the way (section 6)
+// One short ray up the road ahead, a few times a second rather than every frame. It does not identify what
+// it hit - the question is only "is there something solid close in front", which is what decides whether
+// flooring it is a good idea. Anything the car can break (a fence, a bin) is not in the collision world
+// this asks, so it correctly reads as clear road.
+function probe(c, dt){
+  const P = c.ai.pr || (c.ai.pr = { t: 0, blocked: false, d: 99 });
+  P.t -= dt;
+  if (P.t > 0) return P;
+  P.t = 0.22;
+  const spd = Math.abs(c.speed);
+  const reach = clamp(6 + spd * 0.55, 7, 26);
+  const fx = -Math.sin(c.h), fz = -Math.cos(c.h);
+  try {
+    if (!rayA && HX.V3) { rayA = new HX.V3(); rayB = new HX.V3(); }
+    if (!rayA || !HX.los) { P.blocked = false; return P; }
+    rayA.set(c.pos.x + fx * 1.8, 1.0, c.pos.z + fz * 1.8);
+    rayB.set(c.pos.x + fx * reach, 1.0, c.pos.z + fz * reach);
+    P.blocked = !HX.los(rayA, rayB);
+    P.d = P.blocked ? reach : 99;
+  } catch (e) { P.blocked = false; }
+  return P;
+}
+// ease off when something solid is close ahead, by how confident this driver is on the brakes
+function easeForObstacle(c, s, dt){
+  const P = probe(c, dt);
+  if (!P.blocked) return s;
+  const d = c.ai.copDrv, conf = d ? d.braking : 1;
+  // a cautious driver lifts early and fully; a reckless one barely lifts, and sometimes wears it
+  const keep = clamp(0.55 / conf, 0.15, 0.95);
+  return { thr: s.thr > 0 ? s.thr * keep : s.thr, steer: s.steer, hand: s.hand };
+}
+
 // ================================================================ separation (section 17)
 // a nudge away from whoever is too close, so a pack spreads over the road instead of stacking on one point
 function separate(c, others, s){
@@ -283,7 +334,7 @@ window.HeistPursuit = {
   init(hx){ HX = hx; hx.PURSUIT = this; },
   frame(){},
   CFG, PRESETS, applyPreset,
-  driver, apply, recover, recyclable, separate,
+  driver, apply, recover, recyclable, separate, predict, probe, easeForObstacle,
   pacingTick, easing, unitScale, spawnScale,
   TEL, reject,
   resetTelemetry(){

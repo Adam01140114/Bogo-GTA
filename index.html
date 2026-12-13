@@ -29,6 +29,9 @@ html,body{margin:0;height:100%;overflow:hidden;background:#101418;color:var(--cr
 .stars.seen b{animation:blink .45s steps(2) infinite}
 .stars.ten{font-size:18px;letter-spacing:1px}                        /* ten of them (the escape run) still fit the corner */
 .stars.hot b{color:#ff5436;text-shadow:0 0 10px rgba(255,84,54,.85)} /* level 6+: it is no longer police cars */
+.stars.bump b:last-of-type{animation:starpop .55s ease-out}            /* the star that just lit */
+@keyframes starpop{0%{transform:scale(2.1);filter:brightness(2.2)}60%{transform:scale(1.12)}100%{transform:scale(1)}}
+.stars b{display:inline-block}
 .cash{position:absolute;right:14px;top:46px;font-family:var(--display);font-size:24px;color:var(--money);text-shadow:0 2px 0 rgba(0,0,0,.5)}
 .lose{position:absolute;right:14px;top:80px;background:var(--panel);border-radius:10px;padding:6px 10px;font-weight:600;font-size:14px;min-width:150px;text-align:right}
 .lose.seen{color:#ff8a7a}
@@ -2679,10 +2682,16 @@ function hudTick(p, dt){
   // The escape run has ten levels, so it gets ten stars; everywhere else keeps the five.
   // From six they burn red: that is where it stops being police cars (js/chaos.js).
   const inRun = G.step === 'run' && HX.RUN && HX.RUN.active;
+  // a new star should arrive rather than just appear (section 22)
+  const nowSt = inRun ? (HX.RUN.level | 0) : (G.stars | 0);
+  if (p.hud._st === undefined) p.hud._st = nowSt;
+  if (nowSt > p.hud._st) p.hud._bump = G.missionT;
+  p.hud._st = nowSt;
+  const bumping = p.hud._bump !== undefined && G.missionT - p.hud._bump < 0.6;
   const maxSt = inRun ? (HX.RUN.MAXLV || 10) : 5;
   const st = inRun ? clamp(HX.RUN.level | 0, 0, maxSt) : clamp(G.stars | 0, 0, 5);
   hset(p, 'stars', H.stars, 'html', '<b>' + '★'.repeat(st) + '</b>' + '★'.repeat(maxSt - st));
-  hset(p, 'starsC', H.stars, 'cls', 'stars' + (seen ? ' seen' : '') + (inRun ? ' ten' : '') + (inRun && st >= 6 ? ' hot' : ''));
+  hset(p, 'starsC', H.stars, 'cls', 'stars' + (seen ? ' seen' : '') + (inRun ? ' ten' : '') + (inRun && st >= 6 ? ' hot' : '') + (bumping ? ' bump' : ''));
   hset(p, 'cashH', H.cash, 'hide', !teamBags());
   hset(p, 'cash', H.cash, 'text', '$' + fmt(teamBags() * BAG_CASH));
   const left = G.host ? Math.max(0, Math.ceil(LOSE_T - (G.missionT - G.lastSeen))) : G.loseLeft;
