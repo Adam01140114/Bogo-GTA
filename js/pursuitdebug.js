@@ -65,7 +65,7 @@ function units(){
       type: (c.v && c.v.vtype) || 'police',
       mode: ai.mode || '-',
       role: ai.role || '-',
-      kind: ai.drv ? ai.drv.kind : '-',
+      kind: ai.copDrv ? ai.copDrv.kind : '-',
       spd: Math.abs(c.speed || 0),
       stage: R.stage || 0,
       wreck: !!c.wreck,

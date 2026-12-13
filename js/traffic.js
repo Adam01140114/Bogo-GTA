@@ -960,7 +960,7 @@ function note(s){ TR.log.push((Math.round(HX.time * 10) / 10) + ' ' + s); if (TR
 window.HeistTraffic = {
   init(hx){
     HX = hx;
-    HX.TRAFFIC = { drive: (c, dt) => { try { drive(c, dt); } catch (e) { if (TR.errs++ < 5) console.error('HeistTraffic.drive', e); V.drive(c, 0, 0, true, dt); } }, stats: TR.stats, log: TR.log, PERS,
+    HX.TRAFFIC = { drive: (c, dt) => { try { drive(c, dt); } catch (e) { if (TR.errs++ < 5) console.error('HeistTraffic.drive ' + (e && e.message) + ' | ' + JSON.stringify({ id: c && c.id, kind: c && c.kind, vtype: c && c.v && c.v.vtype, pol: !!(c && c.ai && c.ai.pol), mode: c && c.ai && c.ai.mode, hasNext: !!(c && c.ai && c.ai.next), hasPrev: !!(c && c.ai && c.ai.prev) }) + ' | ' + (e && e.stack ? String(e.stack).split('\n').slice(0, 3).join(' ') : '')); V.drive(c, 0, 0, true, dt); } }, stats: TR.stats, log: TR.log, PERS,
       works: TR.works, scenes: TR.scenes, busStops: TR.busStops, worksPos, density, crowd, model, parkFill, trip, sendTo, pullOver, release, holdFor, roadPoint, routeFrom, kerbFree, kerbLat, spotBlocked, worksZone, hour: hourNow,
       driver: (c) => c.ai ? (c.ai.drv || (c.ai.drv = driver(c))) : null, setGoal, throughTrip, parkTrip, busTrip,
       driverOf: (c) => { if (!(c.ai && c.ai.drv)) return null; const D = c.ai.drv, s = D.seen || {}, l = s.lead;

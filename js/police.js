@@ -89,7 +89,7 @@ function drive(c, s, dt){
   if (PUR && c.ai && !s.hand && !c.wreck) {
     s = PUR.recover(c, s, dt);
     if (S.polList && S.polList.length > 1) s = PUR.separate(c, S.polList, s);
-    s = PUR.apply(c.ai.drv, s, dt, HX.G.missionT || 0);
+    s = PUR.apply(c.ai.copDrv, s, dt, HX.G.missionT || 0);
   }
   const thr = s.thr, steer = clamp(s.steer, -1, 1), hand = !!s.hand;
   HX.VEH.drive(c, thr, steer, hand, dt);
@@ -436,7 +436,9 @@ function placeAt(n, kind, mode, tank){
   for (const o of HX.cars) if (hyp(o.pos.x - x, o.pos.z - z) < (tank ? 10 : 7)) { if (PUR) PUR.reject('occupied'); return null; }
   const c = HX.makeCar(kind, x, z, Math.atan2(-ux, -uz));
   c.crew = HX.CHAOS ? HX.CHAOS.crewFor(c) : 2;
-  c.ai = { pol: true, mode, t: 0, role: 'chase', drv: PUR ? PUR.driver() : null };
+  // NB: not ai.drv - that name belongs to js/traffic.js, which drives patrol cars and would read this
+  // object as its own driver (it did, and crashed on D.p.look).
+  c.ai = { pol: true, mode, t: 0, role: 'chase', copDrv: PUR ? PUR.driver() : null };
   tune(c);
   c.siren = G.stars > 0 && mode !== 'patrol';
   if (mode === 'patrol') c.kind = 'patrol';

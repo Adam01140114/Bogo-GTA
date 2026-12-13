@@ -126,6 +126,9 @@ function applyPreset(name){
 const TEL = {
   spawnTried: 0, spawnOk: 0, spawnRejected: {},      // why a spawn was turned down
   stuck: 0, recovered: 0, recycled: 0, stages: {},
+  stuckOpen: 0,            // episodes still in progress right now
+  stuckWorstT: 0,          // the longest any one car has taken to get itself out
+  stuckOver8: 0,           // ...and how many took longer than the 8 s target
   pitTried: 0, pitHit: 0, rams: 0, p2p: 0,            // police-on-police contacts
   aiMs: 0, aiSamples: 0, aiPeak: 0,
   wave: 'push', waveT: 0,
@@ -184,14 +187,18 @@ function apply(d, s, dt, t){
 // Each stage gets a go before the next; the whole thing resets the moment the car is moving again.
 function recover(c, s, dt, ctx){
   const ai = c.ai, R = ai.rec || (ai.rec = { stage: 0, t: 0, cd: 0, stuckT: 0, revT: 0, total: 0 });
-  const d = ai.drv, pat = d ? d.patience : 1, rec = d ? d.recovery : 1;
+  const d = ai.copDrv, pat = d ? d.patience : 1, rec = d ? d.recovery : 1;
   const wantsToMove = s.thr > 0.2;
   const moving = Math.abs(c.speed) > CFG.stuckSpeed;
   const rolled = Math.abs(c.roll || 0) > CFG.rolloverTilt || Math.abs(c.tilt || 0) > CFG.rolloverTilt;
 
   R.cd -= dt;
   if (moving && !rolled) {
-    if (R.stage) { TEL.recovered++; }
+    if (R.stage) {
+      TEL.recovered++; TEL.stuckOpen = Math.max(0, TEL.stuckOpen - 1);
+      if (R.total > TEL.stuckWorstT) TEL.stuckWorstT = Math.round(R.total * 10) / 10;
+      if (R.total > 8) TEL.stuckOver8++;
+    }
     R.stuckT = 0; R.stage = 0; R.revT = 0; R.total = 0;
     return s;
   }
@@ -204,7 +211,7 @@ function recover(c, s, dt, ctx){
   if (R.cd <= 0 && R.stage < CFG.maxRecoverStages) {
     R.stage++; R.cd = CFG.stageCooldown / rec;
     TEL.stages[R.stage] = (TEL.stages[R.stage] || 0) + 1;
-    if (R.stage === 1) TEL.stuck++;
+    if (R.stage === 1) { TEL.stuck++; TEL.stuckOpen++; }
     if (R.stage === 3) R.revT = CFG.reverseFor * (0.8 + Math.random() * 0.5);
     if (R.stage === 4) { ai.route = null; ai.goal = null; }                  // make the navigator think again
     if (R.stage === 5 && ai.role && ai.role !== 'chase') ai.role = 'chase';  // stop trying to PIT from a wall
@@ -225,7 +232,12 @@ function recover(c, s, dt, ctx){
 // may this car be quietly recycled? (stuck a long time, far away, nobody looking)
 function recyclable(c, dist, inView){
   const R = c.ai && c.ai.rec;
-  return !!(R && R.stage >= CFG.maxRecoverStages && R.total > CFG.recycleAfter && dist > 90 && !inView);
+  const yes = !!(R && R.stage >= CFG.maxRecoverStages && R.total > CFG.recycleAfter && dist > 90 && !inView);
+  if (yes) {
+    TEL.stuckOpen = Math.max(0, TEL.stuckOpen - 1);
+    if (R.total > TEL.stuckWorstT) TEL.stuckWorstT = Math.round(R.total * 10) / 10;
+  }
+  return yes;
 }
 
 // ================================================================ separation (section 17)

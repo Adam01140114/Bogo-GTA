@@ -44,7 +44,8 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
         for (let i = 0; i < 300; i++) { const k = HX.CHAOS.unitFor(fake).replace('police:', ''); n[k] = (n[k] || 0) + 1; if (k === 'tank') { fake.push({ v: { vtype: 'tank' } }); window.HeistChaos.state.tankT = 0; } }
         return n; });
     }
-    check('levels 1-5: police cars only', Object.keys(mix[5]).join() === 'police', mix[5]);
+    check('levels 1-5: patrol cars and bikes, nothing heavier', Object.keys(mix[5]).sort().join() === 'bike,police', mix[5]);
+    check('...and the bikes are a minority of them', mix[5].bike > 10 && mix[5].bike < mix[5].police, mix[5]);
     check('level 6: SWAT trucks join them', mix[6].swat > 100 && !mix[6].suv && !mix[6].jeep, mix[6]);
     check('level 7: special forces SUVs', mix[7].suv > 80 && !mix[7].jeep, mix[7]);
     check('level 8: the army\'s jeeps take over (no more police cars)', mix[8].jeep > 150 && !mix[8].swat && !mix[8].tank && !mix[8].police, mix[8]);
@@ -135,7 +136,7 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
     await ev(() => { const HX = window.HX; HX.RUN.start(); HX.G.step = 'run'; HX.CHAOS.clear(); });
     await H.sleep(1400);
     const s0 = await ev(() => window.HX.RUN.score);
-    await ev(() => { const HX = window.HX, c = HX.G.players[0].car; HX.CHAOS.boom(c.pos.x + Math.cos(c.h) * 11, 0.5, c.pos.z - Math.sin(c.h) * 11, 5.5, 120); });
+    await ev(() => { const HX = window.HX, p = HX.G.players[0], c = p.car || p; HX.CHAOS.boom(c.pos.x + Math.cos(c.h || 0) * 11, 0.5, c.pos.z - Math.sin(c.h || 0) * 11, 5.5, 120); });
     await H.sleep(400);
     const s1 = await ev(() => window.HX.RUN.score);
     check('a blast that just misses you scores a close shave', s1 - s0 >= 25, { before: s0, after: s1 });
