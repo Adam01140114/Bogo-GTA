@@ -89,6 +89,11 @@ Pressure for 26–40 s, then 7–13 s where fewer units are kept on you and rein
 It never ends the pursuit and never touches your controls — it only sets how many units the director may keep
 nearby. Off below level 2, where the chase is already gentle.
 
+The helicopter and the roadblocks respect it too: while a breather is running no new helicopter is called
+and no roadblock goes in, and one already up hunts the last place they saw you instead of sitting over your
+roof. None of them leave — that would be a reward you had not earned — they just stop being the reason a
+breather is not one.
+
 It reads the situation rather than only a clock. A hurt car, a crowd on top of you, or something big having
 just happened all bring the breather forward; being healthy again with nothing happening brings the pressure
 back sooner. The situation can only ever pull the next change *earlier* — a breather you have earned is
@@ -227,5 +232,6 @@ trustworthy metric and is not used as one. Proximity, spawn validity, recovery r
 - **Pacing reads three signals, not six.** It uses your car's condition, how many units are on top of you,
   and how long since something big. It does not read how much room you have to manoeuvre or the intensity of
   recent collisions as distinct from their recency.
-- **Helicopter and roadblocks are untouched** by this work. They predate it and are good, but they are not
-  wired into the pacing director, so a breather can arrive with a helicopter still overhead.
+- **The helicopter and roadblocks are only gated, not rebuilt.** They predate this work and are good. They
+  now respect the pacing wave, but their own behaviour — orbit, searchlight, how a block is placed — is
+  untouched.
