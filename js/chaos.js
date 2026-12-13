@@ -22,10 +22,19 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const wrap = (a) => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
 const r1 = (v) => Math.round(v * 10) / 10;
 
-// which vehicle each new unit is, by level (the rest are police cars); tanks are counted rather than mixed in
-const MIX = { 6: [['swat', 0.55]], 7: [['swat', 0.3], ['suv', 0.45]], 8: [['suv', 0.35], ['jeep', 0.65]], 9: [['jeep', 0.6], ['suv', 0.4]], 10: [['jeep', 0.55], ['suv', 0.45]] };
+// Which vehicle each new unit is, by level (the rest are police cars); tanks are counted rather than mixed in.
+// Levels 1-5 used to be the same patrol car over and over, so the first half of a run had no variety at all
+// beyond how many of them there were. Police bikes come in from level 2: fastest thing the police own
+// (50 m/s), lightest (300 kg), and they go down in one good hit - pressure that you can actually answer.
+const MIX = {
+  2: [['pbike', 0.25]], 3: [['pbike', 0.3]], 4: [['pbike', 0.3]], 5: [['pbike', 0.25]],
+  6: [['pbike', 0.15], ['swat', 0.5]], 7: [['swat', 0.3], ['suv', 0.45]],
+  8: [['suv', 0.35], ['jeep', 0.65]], 9: [['jeep', 0.6], ['suv', 0.4]], 10: [['jeep', 0.55], ['suv', 0.45]]
+};
+// a MIX key is the vehicle's vtype; most map straight to a kind, the bike has its own name in js/cars.js
+const KIND = { pbike: 'police:bike' };
 const TANKS = { 9: 1, 10: 2 }, SHIPS = { 9: 1, 10: 2 };
-const CREW = { swat: 4, suv: 2, jeep: 2, tank: 0 };
+const CREW = { swat: 4, suv: 2, jeep: 2, tank: 0, pbike: 1 };
 // what blows up: radius (m) and damage at the centre (the getaway car has 600)
 const BOOM = { shell: [6.5, 190], rocket: [5.5, 120], bomb: [8, 220], mine: [6.5, 170] };
 const SHELL_V = 75, ROCKET_V = 62, G9 = 24, SHIP_HP = 600;
@@ -66,11 +75,12 @@ function carPt(c, lx, ly, lz, out){ const cs = Math.cos(c.h), sn = Math.sin(c.h)
 // ================================================================ the units (js/police.js asks)
 function unitFor(units){
   const lv = level();
-  if (lv < 6) return 'police';
+  const mix = MIX[Math.min(10, lv)];
+  if (!mix) return 'police';
   const n = (m) => { let k = 0; for (const c of units) if (vt(c) === m) k++; return k; };
   if (n('tank') < (TANKS[lv] || 0) && C.tankT <= 0) { C.tankT = 18; return 'police:tank'; }
   let r = Math.random();
-  for (const [k, w] of MIX[Math.min(10, lv)]) { r -= w; if (r < 0) return 'police:' + k; }
+  for (const [k, w] of mix) { r -= w; if (r < 0) return KIND[k] || ('police:' + k); }
   return 'police';
 }
 const crewFor = (c) => { const k = vt(c); return CREW[k] !== undefined ? CREW[k] : 2; };
@@ -78,7 +88,7 @@ const crewFor = (c) => { const k = vt(c); return CREW[k] !== undefined ? CREW[k]
 // slot otherwise): the kind there's most too much of drops back, the one furthest away first (js/police.js, at most
 // one every couple of seconds); from level 8 the army takes over from the police altogether
 function retire(units, full){
-  const lv = level(); if (lv < 6 || !units.length) return null;
+  const lv = level(); if (!MIX[Math.min(10, lv)] || !units.length) return null;
   const share = { police: 1 }, n = {};
   for (const [k, w] of MIX[Math.min(10, lv)]) { share[k] = w; share.police -= w; }
   for (const c of units) { const k = vt(c); n[k] = (n[k] || 0) + 1; }

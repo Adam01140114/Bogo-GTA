@@ -607,8 +607,15 @@ function assignRoles(){
   const G = HX.G, st = G.stars, tc = S.focusCar;
   if (!tc) return;
   // the heavy units have one job each: a SWAT truck rams, a tank (js/chaos.js aims its gun) just comes at you
-  for (const c of polCars()) { const k = c.v && c.v.vtype, r = k === 'swat' ? 'ram' : k === 'tank' ? 'tank' : null; if (r && c.ai.role !== r) { c.ai.role = r; c.ai.pit = null; } }
-  const list = polCars().filter(c => !c.wreck && c.ai.mode === 'chase' && !(c.v && (c.v.vtype === 'swat' || c.v.vtype === 'tank'))).sort((a, b) => hyp(a.pos.x - tc.pos.x, a.pos.z - tc.pos.z) - hyp(b.pos.x - tc.pos.x, b.pos.z - tc.pos.z));
+  // one job each for the vehicles that only have one: a SWAT truck rams, a tank (js/chaos.js aims its gun)
+  // just comes at you, and a 300 kg bike does neither - it keeps up and cuts in, because a bike that PITs a
+  // car is a bike that is now scenery
+  for (const c of polCars()) {
+    const k = c.v && c.v.vtype;
+    const r = k === 'swat' ? 'ram' : k === 'tank' ? 'tank' : k === 'pbike' ? 'intercept' : null;
+    if (r && c.ai.role !== r) { c.ai.role = r; c.ai.pit = null; }
+  }
+  const list = polCars().filter(c => !c.wreck && c.ai.mode === 'chase' && !(c.v && (c.v.vtype === 'swat' || c.v.vtype === 'tank' || c.v.vtype === 'pbike'))).sort((a, b) => hyp(a.pos.x - tc.pos.x, a.pos.z - tc.pos.z) - hyp(b.pos.x - tc.pos.x, b.pos.z - tc.pos.z));
   // the escape run keeps winding up past 5 stars, so the roles follow its level rather than the stars
   const a = running() ? HX.RUN.level : st;
   list.forEach((c, i) => {
