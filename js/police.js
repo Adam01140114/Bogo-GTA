@@ -10,6 +10,7 @@
 (function(){
 'use strict';
 let HX = null, THREE = null, V3 = null;
+let PUR = null, CFG = null;        // js/pursuit.js: the tunables, personalities, recovery and pacing
 const TAU = Math.PI * 2;
 const R_STARS = [0, 120, 170, 230, 300, 380];   // search circle radius by stars (m)
 const ESC_T = [0, 3, 4.5, 6, 8, 10];            // seconds outside the circle, unseen, to lose them
@@ -71,8 +72,10 @@ function followTo(c, tx, tz, spd, dt){
   if (V && typeof V.follow === 'function') { const s = V.follow(c, tx, tz, spd, dt) || {}; return { thr: +s.thr || 0, steer: +s.steer || 0, hand: !!s.hand }; }
   const s = HX.aiFollow(c, tx, tz, spd, dt); return { thr: s.thr, steer: s.steer, hand: false };
 }
-// stuck against a wall while steering straight at something: back up, turning the other way
+// Kept as the call sites' name for "this one especially might get wedged"; the work is the staged ladder in
+// js/pursuit.js, applied to every police car in drive() rather than only the ones that remembered to ask.
 function unstick(c, s, dt){
+  if (PUR) return s;
   const ai = c.ai;
   if (ai.urev > 0) { ai.urev -= dt; return { thr: -1, steer: -s.steer || 0.6, hand: false }; }
   if (Math.abs(c.speed) < 1.5 && s.thr > 0.2) { ai.ustuck = (ai.ustuck || 0) + dt; if (ai.ustuck > 1.1) { ai.urev = 1.0; ai.ustuck = 0; } }
@@ -80,6 +83,14 @@ function unstick(c, s, dt){
   return s;
 }
 function drive(c, s, dt){
+  // One funnel for every police steering decision, so three things are true of all of them: a car that is
+  // stuck works its way out (js/pursuit.js recover), a pack spreads across the road instead of stacking on
+  // one point (separate), and no two officers drive the same line (apply, from their personality).
+  if (PUR && c.ai && !s.hand && !c.wreck) {
+    s = PUR.recover(c, s, dt);
+    if (S.polList && S.polList.length > 1) s = PUR.separate(c, S.polList, s);
+    s = PUR.apply(c.ai.drv, s, dt, HX.G.missionT || 0);
+  }
   const thr = s.thr, steer = clamp(s.steer, -1, 1), hand = !!s.hand;
   HX.VEH.drive(c, thr, steer, hand, dt);
   // without the vehicle module the core caps every car at 32 m/s: interceptors get a little extra
@@ -403,12 +414,12 @@ function spawnPoint(f, dmin, dmax, ahead){
       const n = pass ? N[k] : N[Math.floor(Math.random() * N.length)];
       if (!n.links || !n.links.length) continue;
       const dx = n.x - f.x, dz = n.z - f.z, d = hyp(dx, dz);
-      if (d < dmin || d > dmax * (pass ? 1.6 : 1)) continue;
-      if (Math.abs(n.x) > 1090 || Math.abs(n.z) > 1090) continue;
+      if (d < dmin || d > dmax * (pass ? 1.6 : 1)) { if (PUR && pass) PUR.reject('distance'); continue; }
+      if (Math.abs(n.x) > 1090 || Math.abs(n.z) > 1090) { if (PUR && pass) PUR.reject('off-world'); continue; }
       let sc = Math.random();
       if (ahead) sc += (dx * ahead.x + dz * ahead.z) / d;
       if (sc <= bs) continue;
-      if (inSight(n.x, n.z, 170)) continue;
+      if (inSight(n.x, n.z, CFG ? CFG.spawnSightGuard : 170)) { if (PUR && pass) PUR.reject('in-view'); continue; }
       bs = sc; best = n;
     }
   }
@@ -422,9 +433,10 @@ function placeAt(n, kind, mode, tank){
   if (!L) return null;
   const ux = (L.m.x - n.x) / L.len, uz = (L.m.z - n.z) / L.len, off = Math.min(10, L.len * 0.4), lane = L.e && L.e.lane || 3.5;
   const x = n.x + ux * off - uz * lane, z = n.z + uz * off + ux * lane;
-  for (const o of HX.cars) if (hyp(o.pos.x - x, o.pos.z - z) < (tank ? 10 : 7)) return null;
+  for (const o of HX.cars) if (hyp(o.pos.x - x, o.pos.z - z) < (tank ? 10 : 7)) { if (PUR) PUR.reject('occupied'); return null; }
   const c = HX.makeCar(kind, x, z, Math.atan2(-ux, -uz));
-  c.crew = HX.CHAOS ? HX.CHAOS.crewFor(c) : 2; c.ai = { pol: true, mode, t: 0, role: 'chase' };
+  c.crew = HX.CHAOS ? HX.CHAOS.crewFor(c) : 2;
+  c.ai = { pol: true, mode, t: 0, role: 'chase', drv: PUR ? PUR.driver() : null };
   tune(c);
   c.siren = G.stars > 0 && mode !== 'patrol';
   if (mode === 'patrol') c.kind = 'patrol';
@@ -462,7 +474,7 @@ function escapeOpening(){
   // the focus is set by focusTick on the first tick; on the very first frame of a run it may not be yet
   if (!S.focus) { S.focus = new V3(tc.pos.x, 0, tc.pos.z); S.fprev = new V3(tc.pos.x, 0, tc.pos.z); S.fvel = new V3(); }
   let made = 0;
-  for (let k = 0; k < S.openWant * 5 && made < S.openWant; k++) if (spawnBehind(tc, 38 + made * 18 + rand(0, 16))) made++;
+  for (let k = 0; k < S.openWant * 5 && made < S.openWant; k++) if (spawnBehind(tc, CFG.openingDist + made * 18 + rand(0, 16))) made++;
   return made;
 }
 // keep trying for a few seconds: the endless world builds its roads around you, so the graph a chase car
@@ -476,7 +488,7 @@ function openingTick(dt){
   const made = escapeOpening();
   S.openWant -= made;
   S.openTries = (S.openTries || 0) + 1;
-  if (S.openWant <= 0 || S.openTries > 24) { S.openWant = 0; S.openTries = 0; }
+  if (S.openWant <= 0 || S.openTries > CFG.openingTries) { S.openWant = 0; S.openTries = 0; }
 }
 function spawnUnit(mode, units){
   const f = mode === 'search' && S.circle ? S.circle : S.focus;
@@ -501,8 +513,10 @@ function tune(c){
   // by level 3, quicker from level 4, and by 10 they are faster than anything you can steal (48 m/s) and
   // grip hard enough to stay with you through corners. Pressure comes from the chase, not from the spawner.
   const k = lv || st;
-  c.maxSpdMul = 1.0 + (lv ? 0.013 : 0.01) * k;
-  c.gripMul = 1.0 + (lv ? 0.018 : 0.01) * k;
+  const sp = lv ? CFG.runSpeedPerLevel : CFG.heistSpeedPerStar, gp = lv ? CFG.runGripPerLevel : CFG.heistGripPerStar;
+  c.maxSpdMul = 1.0 + sp * k;
+  c.gripMul = 1.0 + gp * k;
+  c.polBaseSpd = c.maxSpdMul;              // pursue() re-reads this instead of recomputing the old formula
 }
 // the level moved on: every car already out there gets the new pace, or only the next spawns would feel it
 function retuneAll(){
@@ -513,12 +527,16 @@ function spawnTick(dt){
   S.spawnT -= dt;
   if (S.spawnT > 0) return;
   const st = G.stars, run = running(), lv = run ? HX.RUN.level : 0;
-  // a gap in the run is a chance to breathe that the run is not meant to give you
-  S.spawnT = run ? (lv >= 3 ? rand(0.9, 1.8) : rand(1.5, 2.6)) : st >= 3 ? rand(1.4, 2.6) : st > 0 ? rand(2.2, 4) : rand(4, 8);
+  const gap = run ? (lv >= 3 ? CFG.spawnGapRun : CFG.spawnGapRunEarly) : st >= 3 ? CFG.spawnGapHeist : st > 0 ? [2.2, 4] : [4, 8];
+  S.spawnT = rand(gap[0], gap[1]) * (PUR ? PUR.spawnScale() : 1);
   if (G.step === 'intro' || (HX.cine && HX.cine.freezeWorld)) return;
   const units = polCars().filter(c => !c.wreck && c.ai.mode !== 'leave' && c.ai.mode !== 'block' && !(c.ai.mode === 'parked' && c.crew <= 0 && c.ai.abandoned));
-  const extra = run ? Math.round(Math.max(0, lv - 4) * 1.6) : 0;
-  const want = st > 0 ? Math.max(1, (run ? RUN_WANT[st] : WANT[st]) - (lowQ() ? 1 : 0)) + extra : (lowQ() ? 1 : AMB);
+  const extra = run ? Math.round(Math.max(0, lv - 4) * CFG.unitsPerLevelOver4) : 0;
+  const table = run ? CFG.unitsByStar : CFG.heistUnitsByStar;
+  let want = st > 0 ? Math.max(1, (table[st] || 2) - (lowQ() ? 1 : 0)) + extra : (lowQ() ? 1 : AMB);
+  // the pacing wave decides how many of them may be on you right now (js/pursuit.js); it never ends the chase
+  if (run && PUR) want = Math.max(1, Math.round(want * PUR.unitScale()));
+  want = Math.min(want, CFG.maxUnits);
   // The escape run moved on a level: units of the old mix (js/chaos.js says which) drop back to make room.
   // One a cycle was enough when a full fleet was six cars; the fleet is bigger now, and at that rate level 8
   // still had SWAT trucks in it long after the army had taken over. A fleet already at strength clears two.
@@ -531,8 +549,11 @@ function spawnTick(dt){
     }
   }
   let moving = 0; for (const c of HX.cars) if (!c.vspot) moving++;        // (parked cars don't count: the endless world has lots)
-  if (units.length >= want || moving >= (lowQ() ? 24 : 34) + extra) return;
-  spawnUnit(st > 0 ? (tail() ? 'chase' : 'search') : 'patrol', units);
+  if (units.length >= want) { if (PUR) PUR.reject('at-strength'); return; }
+  if (moving >= (lowQ() ? 24 : CFG.maxMovingCars) + extra) { if (PUR) PUR.reject('car-budget'); return; }
+  if (PUR) PUR.TEL.spawnTried++;
+  const made = spawnUnit(st > 0 ? (tail() ? 'chase' : 'search') : 'patrol', units);
+  if (PUR) { if (made) PUR.TEL.spawnOk++; else PUR.reject('no-valid-point'); }
 }
 function setLeave(c){
   const ai = c.ai;
@@ -548,6 +569,8 @@ function cleanup(){
     const dP = nearestPlayerD(c.pos), ai = c.ai;
     if (c.wreck) { ai.wt = (ai.wt || 0) + 1; if (ai.wt > 20 && dP > 90 && !inSight(c.pos.x, c.pos.z, 160)) HX.removeCar(c); continue; }
     if (ai.mode === 'block') continue;
+    // the last stage of the ladder (js/pursuit.js): out of sight, long past helping itself
+    if (PUR && PUR.recyclable(c, dP, inSight(c.pos.x, c.pos.z, 220))) { PUR.TEL.recycled++; HX.removeCar(c); continue; }
     const far = ai.mode === 'leave' ? 160 : st > 0 ? 440 : 380;
     if (dP > far && !inSight(c.pos.x, c.pos.z, 220)) HX.removeCar(c);
     else if (ai.mode === 'leave' && ai.t > 60 && dP > 100 && !inSight(c.pos.x, c.pos.z, 220)) HX.removeCar(c);
@@ -594,12 +617,12 @@ function assignRoles(){
     // In the run they mean business from the start: trailing you in a line is not a chase, and it is
     // what made level 1 feel like nothing. Someone is always trying to end it - cutting you off from
     // level 1, PITting from 2, ramming from 3 - and the deeper the level the more of them at once.
-    if (i === 0 && a >= 3) r = 'pit';
-    else if (i === 1 && a >= 2) r = 'intercept';
-    else if (i === 2 && a >= 4) r = 'ram';
-    else if (i === 3 && a >= 4) r = 'intercept';
-    else if (i === 4 && a >= 5) r = 'pit';
-    else if (i === 5 && a >= 6) r = 'ram';
+    if (i === 0 && a >= CFG.rolePit) r = 'pit';
+    else if (i === 1 && a >= CFG.roleIntercept) r = 'intercept';
+    else if (i === 2 && a >= CFG.roleRam) r = 'ram';
+    else if (i === 3 && a >= CFG.roleRam) r = 'intercept';
+    else if (i === 4 && a >= CFG.rolePit + 2) r = 'pit';
+    else if (i === 5 && a >= CFG.roleRam + 2) r = 'ram';
     if (c.ai.role !== r) { c.ai.role = r; c.ai.pit = null; }
   });
 }
@@ -680,9 +703,12 @@ function pursue(c, dt){
   const G = HX.G, ai = c.ai, st = G.stars;
   const T = targetOf(c);
   if (!T) { drive(c, BRAKE, dt); return; }
-  // rubber band (out of sight, far behind): GTA's cops always catch up a bit
-  // (only when nobody can see the crew: a straight chase is won by driving well)
-  c.maxSpdMul = 1.0 + 0.01 * st + (!S.seen && hyp(T.pos.x - c.pos.x, T.pos.z - c.pos.z) > 140 ? 0.1 : 0);
+  // Rubber band (out of sight, far behind): GTA's cops always catch up a bit, and only when nobody can see
+  // the crew - a straight chase should be won by driving well.
+  // This used to recompute the whole multiplier from stars, which quietly threw away everything tune() had
+  // just worked out, so the escape run's faster police were only ever faster until their next frame.
+  const band = !S.seen && hyp(T.pos.x - c.pos.x, T.pos.z - c.pos.z) > CFG.rubberBandAfter ? CFG.rubberBand : 0;
+  c.maxSpdMul = (c.polBaseSpd || 1.0 + CFG.heistSpeedPerStar * st) + band;
   if (!T.car) {
     // indoors (the bank, the house): they don't drive into the car park or onto the pavement; they pull up at the
     // kerb of the nearest street, each a little up or down it (not across the car park's way out), and get out there
@@ -1288,8 +1314,11 @@ function tick(dt){
   const G = HX.G;
   detectReset();
   if (G.phase !== 'play') { for (const c of HX.cars) if (polCar(c)) drive(c, BRAKE, dt); return; }
+  const aiT0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : 0;
   escapeWanted();
   openingTick(dt);
+  if (PUR) PUR.pacingTick(dt, running() ? HX.RUN.level : G.stars);
+  S.polList = polCars();                 // one pass, shared by separation and the overlay
   syncStars();
   updateCrew(dt);
   S.shotCd -= dt; S.pitGap -= dt;
@@ -1304,6 +1333,11 @@ function tick(dt){
   spinTick(dt);
   bustTick(dt);
   S.cleanT -= dt; if (S.cleanT <= 0) { S.cleanT = 1; cleanup(); }
+  // what the AI cost this frame, for the overlay and the acceptance targets
+  if (PUR && aiT0) {
+    const ms = performance.now() - aiT0, T = PUR.TEL;
+    T.aiMs += ms; T.aiSamples++; if (ms > T.aiPeak) T.aiPeak = ms;
+  }
 }
 
 // ---------------------------------------------------------------- busted (GTA): a cop gets hold of you
@@ -1456,6 +1490,7 @@ let origTick = null, errs = 0;
 const HeistPolice = {
   init(hx){
     HX = hx; THREE = hx.THREE; V3 = hx.V3;
+    PUR = hx.PURSUIT || window.HeistPursuit || null; CFG = PUR ? PUR.CFG : null;
     vA = new V3(); vB = new V3(); vE = new V3();
     S.seenCars = new WeakSet();
     origTick = HX.POL.tick;
@@ -1477,7 +1512,11 @@ const HeistPolice = {
     HX.on('start', () => {
       hardReset(); S.hadGetaway = false; S.seenCars = new WeakSet();
       // the escape run starts with them already behind you (openingTick places them once the roads exist)
-      if (HX.G.step === 'run' && HX.G.host) { S.openWant = 1 + Math.floor(Math.random() * 3); S.openT = 0; S.openTries = 0; }
+      if (HX.G.step === 'run' && HX.G.host) {
+        const r = CFG ? CFG.openingUnits : [1, 3];
+        S.openWant = r[0] + Math.floor(Math.random() * (r[1] - r[0] + 1)); S.openT = 0; S.openTries = 0;
+        if (PUR) PUR.resetTelemetry();
+      }
     });
     HX.on('menu', () => { hardReset(); S.hadGetaway = false; S.seenCars = new WeakSet(); });
   },
