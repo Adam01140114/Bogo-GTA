@@ -27,14 +27,14 @@ const r1 = (v) => Math.round(v * 10) / 10;
 // beyond how many of them there were. Police bikes come in from level 2: fastest thing the police own
 // (50 m/s), lightest (300 kg), and they go down in one good hit - pressure that you can actually answer.
 const MIX = {
-  2: [['pbike', 0.25]], 3: [['pbike', 0.3]], 4: [['pbike', 0.3]], 5: [['pbike', 0.25]],
-  6: [['pbike', 0.15], ['swat', 0.5]], 7: [['swat', 0.3], ['suv', 0.45]],
+  2: [['pbike', 0.25]], 3: [['pbike', 0.3]], 4: [['pbike', 0.25], ['inter', 0.2]], 5: [['pbike', 0.2], ['inter', 0.3]],
+  6: [['pbike', 0.12], ['inter', 0.2], ['swat', 0.42]], 7: [['inter', 0.15], ['swat', 0.3], ['suv', 0.35]],
   8: [['suv', 0.35], ['jeep', 0.65]], 9: [['jeep', 0.6], ['suv', 0.4]], 10: [['jeep', 0.55], ['suv', 0.45]]
 };
 // a MIX key is the vehicle's vtype; most map straight to a kind, the bike has its own name in js/cars.js
 const KIND = { pbike: 'police:bike' };
 const TANKS = { 9: 1, 10: 2 }, SHIPS = { 9: 1, 10: 2 };
-const CREW = { swat: 4, suv: 2, jeep: 2, tank: 0, pbike: 1 };
+const CREW = { swat: 4, suv: 2, jeep: 2, tank: 0, pbike: 1, inter: 2 };
 // what blows up: radius (m) and damage at the centre (the getaway car has 600)
 const BOOM = { shell: [6.5, 190], rocket: [5.5, 120], bomb: [8, 220], mine: [6.5, 170] };
 const SHELL_V = 75, ROCKET_V = 62, G9 = 24, SHIP_HP = 600;

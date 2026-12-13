@@ -44,8 +44,10 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
         for (let i = 0; i < 300; i++) { const k = HX.CHAOS.unitFor(fake).replace('police:', ''); n[k] = (n[k] || 0) + 1; if (k === 'tank') { fake.push({ v: { vtype: 'tank' } }); window.HeistChaos.state.tankT = 0; } }
         return n; });
     }
-    check('levels 1-5: patrol cars and bikes, nothing heavier', Object.keys(mix[5]).sort().join() === 'bike,police', mix[5]);
-    check('...and the bikes are a minority of them', mix[5].bike > 10 && mix[5].bike < mix[5].police, mix[5]);
+    // the light road units carry levels 1-5 - patrol cars, bikes and interceptors; the heavy ones start at 6
+    const heavy5 = ['swat', 'suv', 'jeep', 'tank'].filter((k) => mix[5][k]);
+    check('levels 1-5: nothing heavy yet', heavy5.length === 0, { mix: mix[5], heavy: heavy5 });
+    check('...and the patrol car is still the backbone of them', mix[5].police > mix[5].bike && mix[5].police > (mix[5].inter || 0), mix[5]);
     check('level 6: SWAT trucks join them', mix[6].swat > 100 && !mix[6].suv && !mix[6].jeep, mix[6]);
     check('level 7: special forces SUVs', mix[7].suv > 80 && !mix[7].jeep, mix[7]);
     check('level 8: the army\'s jeeps take over (no more police cars)', mix[8].jeep > 150 && !mix[8].swat && !mix[8].tank && !mix[8].police, mix[8]);

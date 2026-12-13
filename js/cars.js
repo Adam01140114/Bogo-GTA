@@ -27,14 +27,14 @@ function makeAtlas(variant, plate){
   const x = c.getContext('2d');
   x.fillStyle = '#ffffff'; x.fillRect(0, 0, ATL, ATL);
   // licence plate
-  const police = variant === 'police', gold = variant === 'getaway';
+  const police = variant === 'police' || variant === 'inter', gold = variant === 'getaway';
   x.fillStyle = gold ? '#f6d56a' : police ? '#eef3ff' : '#f7f3e6'; x.fillRect(0, 0, 256, 64);
   x.strokeStyle = gold ? '#7a4a12' : '#2b4a8a'; x.lineWidth = 5; roundRect(x, 4, 4, 248, 56, 8); x.stroke();
   x.fillStyle = gold ? '#5a2a0a' : '#1f3570'; x.font = 'bold 13px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
   x.fillText(police ? 'ACORN CITY  PD' : 'ACORN CITY', 128, 14);
   x.font = 'bold 34px system-ui, sans-serif'; x.fillStyle = gold ? '#4a1e06' : '#1a2440';
   x.fillText(plate, 128, 40);
-  if (variant === 'police') {
+  if (police) {
     x.fillStyle = '#ffffff'; x.fillRect(0, 64, 256, 64);
     x.fillStyle = '#1b2434'; x.font = 'bold 40px system-ui, sans-serif'; x.fillText('POLICE', 128, 98);
     x.fillStyle = '#f5f5f0'; x.fillRect(0, 128, 128, 128);
@@ -329,6 +329,7 @@ const PAL = {
   tow: [{ body: 0xe8a41c, bed: 0x3a3c40, rim: 0xd8d8d4 }],
   // the escape run's heavier units (js/chaos.js): SWAT, special forces, the army
   swat: [{ body: 0x22252c, trim: 0x3a3f4a, rim: 0x2a2c30 }],
+  inter: [{ body: 0x16181d, trim: 0xe9edf3, rim: 0x3a3c40 }],      // black, white roof: not the patrol car
   suv: [{ body: 0x141619, trim: 0x141619, rim: 0x2a2c30 }],
   jeep: [{ body: 0x5d6b36, trim: 0x3e4a26, rim: 0x3a3c30 }],
   tank: [{ body: 0x5d6b36, trim: 0x3e4a26, rim: 0x2a2c24 }],
@@ -343,7 +344,7 @@ const PAL = {
 };
 const TRAFFIC = [['sedan', 28], ['hatch', 20], ['taxi', 13], ['van', 12], ['pickup', 15], ['sports', 8], ['truck', 6], ['icecream', 3], ['bus', 3]];
 const BIKES = { sport: 'sportbike', scooter: 'scooter', chopper: 'chopper' };
-const UNITS = new Set(['swat', 'suv', 'jeep', 'tank']);          // 'police:swat' and so on (js/chaos.js)
+const UNITS = new Set(['swat', 'suv', 'jeep', 'tank', 'inter']); // 'police:swat' and so on (js/chaos.js)
 const isBikeV = (v) => v === 'sportbike' || v === 'scooter' || v === 'chopper' || v === 'pbike';
 function pickBike(){ const r = Math.random(); return r < 0.45 ? 'sportbike' : r < 0.8 ? 'scooter' : 'chopper'; }
 function pickVariant(){ let t = 0; for (const v of TRAFFIC) t += v[1]; let r = Math.random() * t; for (const v of TRAFFIC) { r -= v[1]; if (r <= 0) return v[0]; } return 'sedan'; }
@@ -1195,7 +1196,7 @@ function template(variant, pi){
   const pal = PAL[variant][pi];
   let B;
   if (variant === 'getaway') B = buildGetaway(pal);
-  else if (variant === 'police') B = buildSedan(pal, 'police');
+  else if (variant === 'police' || variant === 'inter') B = buildSedan(pal, 'police');
   else if (variant === 'sedan' || variant === 'taxi') B = buildSedan(pal, variant);
   else if (variant === 'hatch') B = buildHatch(pal);
   else if (variant === 'van' || variant === 'icecream' || variant === 'ambulance') B = buildVan(pal, variant);
@@ -1233,7 +1234,7 @@ function template(variant, pi){
   TPL.set(key, tpl);
   return tpl;
 }
-const HP = { swat: 900, suv: 420, jeep: 520, tank: 4200, truck: 420, bus: 620, tow: 420, ambulance: 240, van: 200, pickup: 220, icecream: 220, sports: 150, hatch: 140, sportbike: 90, scooter: 60, chopper: 110, pbike: 120 };
+const HP = { inter: 190, swat: 900, suv: 420, jeep: 520, tank: 4200, truck: 420, bus: 620, tow: 420, ambulance: 240, van: 200, pickup: 220, icecream: 220, sports: 150, hatch: 140, sportbike: 90, scooter: 60, chopper: 110, pbike: 120 };
 // a hash of a vertex's original position: coincident vertices crumple together (no cracks between faces)
 const vhash = (x, y, z) => { const s = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453; return s - Math.floor(s); };
 

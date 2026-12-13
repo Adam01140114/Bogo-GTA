@@ -15,7 +15,7 @@ last, without becoming either a formality or a mugging.
 | `js/pursuit.js` | How the chase *feels*: the config, driver personalities, stuck recovery, separation, pacing, prediction, obstacle probing, telemetry. Steers nothing. |
 | `js/pursuitdebug.js` | The development overlay. Renders nothing while closed. |
 | `js/radio.js` | Dispatch chatter: short fictional lines answering real events. |
-| `js/chaos.js` | The heavy units from level 6 (SWAT, SUVs, jeeps, tanks, gunships, mines, airstrikes) and which mix each level sends. |
+| `js/chaos.js` | Which mix each level sends, and the heavy units from level 6 (SWAT, SUVs, jeeps, tanks, gunships, mines, airstrikes) and which mix each level sends. |
 | `js/run.js` | The escape run: score, the ten levels, and what each one is called. |
 | `js/traffic.js` | Civilian driving — and off-duty patrol cars, which matters (see §6). |
 
@@ -108,9 +108,9 @@ too — and changing that would touch every vehicle in the game. The police have
 so this is the honest half of it: how much each kind keeps once it is more than 7 m from a road, eased in
 over the next ten rather than switched at a line.
 
-| | patrol car | bike | SWAT | tank | SUV | jeep |
-|---|---|---|---|---|---|---|
-| grip kept off-road | 0.70 | 0.58 | 0.80 | 0.92 | 0.94 | 0.97 |
+| | bike | interceptor | patrol car | SWAT | tank | SUV | jeep |
+|---|---|---|---|---|---|---|---|
+| grip kept off-road | 0.58 | 0.60 | 0.70 | 0.80 | 0.92 | 0.94 | 0.97 |
 
 So leaving the road is a real choice: it shakes a patrol car and loses a bike, and the army's jeep barely
 notices. The road query runs twice a second per car, not per frame.
@@ -124,6 +124,24 @@ tail that swung in behind and then sawed about as you cornered.
 One short ray up the road, four or five times a second, asking only "is something solid close ahead". If so,
 the throttle eases by how confident this driver is on the brakes. Breakable things (fences, bins) are not in
 the collision world this asks, so they correctly read as clear road — which is the distinction §6 wants.
+
+### The roster
+
+| | top speed | grip | mass | from level |
+|---|---|---|---|---|
+| your getaway car | 44 | 1.50 | 1250 | — |
+| patrol car | 42 | 1.50 | 1550 | 1 |
+| police bike | 50 | 1.55 | 300 | 2 |
+| **interceptor** | **52** | **1.36** | 1500 | 4 |
+| SWAT truck | 40 | 1.32 | 5400 | 6 |
+| special forces SUV | 46 | 1.56 | 2300 | 7 |
+| army jeep | 41 | 1.48 | 2500 | 8 |
+| tank | — | — | — | 9 |
+
+Each is a different problem rather than a different paint job. The bike keeps up and threads traffic but
+goes down in one hit. The interceptor is the only thing on the road faster than you in a straight line, and
+the worst at holding a corner — it runs you down on an avenue and loses you in the lanes. The SWAT truck
+cannot catch you but does not have to. The jeep does not care that you left the road.
 
 ---
 
@@ -197,9 +215,12 @@ trustworthy metric and is not used as one. Proximity, spawn validity, recovery r
   local steering. What *is* implemented is the handling difference (above), so a sedan genuinely struggles
   where a jeep does not. True off-road pathfinding is not there, and the player's own car is unaffected by
   terrain because that lives in the shared physics.
-- **The vehicle roster is short of the brief.** Patrol car, bike, SWAT truck, SUV, army jeep, tank and the
-  helicopter are real and distinct. A highway interceptor and an armoured van are not in, and would need
-  models rather than only stats to avoid being cosmetic.
+- **The armoured van is deliberately not in.** The SWAT truck already is one — 5400 kg, slow to accelerate,
+  wide turning circle, hard to stop — and adding a second heavy box would be the cosmetic-only duplication
+  the brief warns against.
+- **The interceptor shares the patrol car's body.** It is black with a white roof rather than its own
+  silhouette, so it reads as a different car at a glance but is not a different model. Its *gameplay* is
+  genuinely distinct (below), which is the part that mattered most; a bespoke shape is still owed.
 - **Awareness is binary in the run.** The heist has a proper search circle and a seen/unseen distinction; the
   run pins you as always-seen because that is its premise. §15's searching and reacquiring states therefore
   only really exist in the heist.

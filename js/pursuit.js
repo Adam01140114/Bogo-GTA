@@ -296,7 +296,7 @@ function easeForObstacle(c, s, dt){
 // player too, and changing that would touch every vehicle in the game. The police have their own grip
 // multiplier though, so this is the honest half: how much of it each kind keeps once it leaves the road.
 // A patrol sedan scrabbles, a bike is worse, the army's jeep barely notices.
-const OFFROAD = { police: 0.70, pbike: 0.58, suv: 0.94, jeep: 0.97, swat: 0.80, tank: 0.92 };
+const OFFROAD = { police: 0.70, inter: 0.60, pbike: 0.58, suv: 0.94, jeep: 0.97, swat: 0.80, tank: 0.92 };
 const OFFROAD_AT = 7;        // metres from the nearest road before any of this applies
 
 // How far off the road this car is, asked a couple of times a second rather than every frame.
