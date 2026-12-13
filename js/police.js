@@ -871,7 +871,8 @@ function blocksTick(dt){
   const G = HX.G, st = G.stars;
   S.rbT -= dt;
   const tc = S.focusCar;
-  if (st >= 4 && S.rbT <= 0 && tail() && tc && Math.abs(tc.speed) > 10 && S.blocks.length < 2 && HX.cars.length < (lowQ() ? 24 : 34)) {
+  const easing = PUR && running() && PUR.searching();
+  if (!easing && st >= 4 && S.rbT <= 0 && tail() && tc && Math.abs(tc.speed) > 10 && S.blocks.length < 2 && HX.cars.length < (lowQ() ? 24 : 34)) {
     S.rbT = placeBlock(st >= 5) ? (st >= 5 ? rand(14, 20) : rand(20, 28)) : 3;
   }
   for (const b of S.blocks.slice()) {
@@ -1130,15 +1131,18 @@ function removeHeli(){
 }
 function heliTick(dt){
   const G = HX.G, st = G.stars;
+  const easing = PUR && running() && PUR.searching();
   if (!S.heli) {
     S.heliCD -= dt;
-    if (st >= 3 && S.heliCD <= 0 && G.step !== 'intro') spawnHeli();
+    if (st >= 3 && S.heliCD <= 0 && G.step !== 'intro' && !easing) spawnHeli();
     return;
   }
   const h = S.heli; h.t += dt;
   if (h.state === 'down') return heliFall(dt);
   if (st < 3 && h.state === 'fly') heliLeave();
-  const f = S.focus;
+  // during a breather it hunts where they last saw you, like everyone else, instead of sitting over your roof
+  const believed = easing && S.focusCar && PUR ? PUR.believedPos(S.focusCar) : null;
+  const f = believed || S.focus;
   let tx, tz, spd, alt;
   const chasing = G.missionT - G.lastSeen < 2.5;
   if (h.state === 'leave') {

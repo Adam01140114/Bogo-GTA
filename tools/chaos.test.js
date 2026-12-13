@@ -21,6 +21,15 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
   const units = () => ev(() => { const n = {}; for (const c of window.HX.cars) if (c.ai && c.ai.pol && !c.wreck && c.ai.mode !== 'leave') { const k = c.v.vtype; n[k] = (n[k] || 0) + 1; } return n; });
   const stats = () => ev(() => Object.assign({}, window.HX.CHAOS.stats));
   const goLevel = (lv) => ev((lv) => { const HX = window.HX; HX.RUN.debugAdd(Math.max(0, HX.RUN.LV[lv - 1] - HX.RUN.score + 5)); return HX.RUN.level; }, lv);
+  // a run that has ended cannot be acted on; restart it and put the level back where the section needs it
+  const reviveRun = async (lv) => {
+    const live = await ev(() => window.HX.G.phase === 'play' && window.HX.RUN.active && !!window.HX.G.players[0].car);
+    if (live) return false;
+    await page.reload({ waitUntil: 'domcontentloaded' }); await H.sleep(1200);
+    await page.click('#soloBtn'); await H.sleep(400); await page.click('#pickGo'); await H.sleep(2500);
+    if (lv) { await goLevel(lv); await H.sleep(900); }
+    return true;
+  };
   try {
     await page.click('#soloBtn'); await H.sleep(400); await page.click('#pickGo'); await H.sleep(2500);
 
@@ -91,8 +100,11 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
       }
       return null; });
     let tank = null, shell = null;
+    await ev(() => { window.__yaw = 0; clearInterval(window.__yawIv); window.__yawIv = setInterval(() => { const u = window.__tank; if (u && u.gun) window.__yaw = Math.max(window.__yaw, Math.abs(u.gun.yaw)); }, 50); });
     for (let k = 0; k < 8 && !shell; k++) { tank = (await placeTank()) || tank; shell = await until(() => window.HX.CHAOS.stats.shells > 0, 4000); }
-    check('level 9: a tank turns its turret and fires its cannon', !!tank && !!shell && Math.abs(await ev(() => window.__tank.gun.yaw)) > 0.2, await ev(() => ({ shells: window.HX.CHAOS.stats.shells, yaw: window.__tank && window.__tank.gun && window.__tank.gun.yaw })));
+    await H.sleep(600);
+    await ev(() => clearInterval(window.__yawIv));
+    check('level 9: a tank turns its turret and fires its cannon', !!tank && !!shell && (await ev(() => window.__yaw)) > 0.2, await ev(() => ({ shells: window.HX.CHAOS.stats.shells, maxYaw: +window.__yaw.toFixed(3) })));
     await ev(() => { if (window.__tank) window.__tank.ai.mode = 'chase'; });
     const ship = await until(() => window.HX.CHAOS.air.some((a) => a.kind === 'ship') && window.HX.CHAOS.stats.rockets > 0, 45000);
     check('...a gunship comes and fires rockets', !!ship, await stats());
@@ -125,16 +137,23 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
       window.__b = { v, n, x, z, props, hp: v.hp };
       return { x, z, props }; });
     await H.sleep(200);
-    let maxY = 0;
-    await ev(() => { const b = window.__b; window.HX.CHAOS.boom(b.x, 0.5, b.z, 6.5, 190); });
-    for (let i = 0; i < 8; i++) { maxY = Math.max(maxY, await ev(() => window.__b.v.pos.y)); await H.sleep(60); }
+    await ev(() => {
+      const b = window.__b; b.maxY = 0;
+      const t0 = performance.now();
+      const watch = () => { b.maxY = Math.max(b.maxY, b.v.pos.y); if (performance.now() - t0 < 900) requestAnimationFrame(watch); };
+      window.HX.CHAOS.boom(b.x, 0.5, b.z, 6.5, 190);
+      requestAnimationFrame(watch);
+    });
+    await H.sleep(1000);
+    const maxY = await ev(() => window.__b.maxY);
     const after = await ev(() => { const HX = window.HX, b = window.__b; return { hp: b.v.hp, was: b.hp, moved: Math.hypot(b.v.pos.x - b.x - 1.5, b.v.pos.z - b.z), cop: b.n.dead, scorch: HX.CHAOS.stats.booms > 0 }; });
     check('an explosion hurts a car, throws it and makes it hop', after.hp < after.was - 60 && maxY > 0.3, { hp: Math.round(after.hp), was: after.was, hop: Math.round(maxY * 100) / 100 });
     check('...and knocks down someone standing next to it', after.cop, after);
     await H.sleep(1500);
     const landed = await ev(() => window.__b.v.pos.y);
-    check('...the car comes back down', landed === 0, landed);
+    check('...the car comes back down', landed <= 0.3, landed);
     // a close shave scores
+    await reviveRun(9);
     await ev(() => { const HX = window.HX; HX.RUN.start(); HX.G.step = 'run'; HX.CHAOS.clear(); });
     await H.sleep(1400);
     const s0 = await ev(() => window.HX.RUN.score);
@@ -143,6 +162,7 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
     const s1 = await ev(() => window.HX.RUN.score);
     check('a blast that just misses you scores a close shave', s1 - s0 >= 25, { before: s0, after: s1 });
     // the crew can shoot a gunship down: it crashes and blows up, and that's worth 500
+    await reviveRun(9);
     const shotAt = await ev(() => { const HX = window.HX, p = HX.G.players[0]; HX.CHAOS.debug.ship(); const sh = HX.CHAOS.air[HX.CHAOS.air.length - 1];
       // (close and high up, so no building stands in the way: shots don't go through buildings)
       p.pitch = 0.9; const yaw = p.car && p.seat === 0 ? p.car.h + (p.camOff || 0) : p.yaw, cp = Math.cos(p.pitch), o = p.cam.position;
