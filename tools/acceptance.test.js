@@ -119,12 +119,19 @@ function check(name, ok, info){
     // A rejection is the guard working: the spawner refused that point and placed nothing. What has to be
     // zero is cars that ended up inside one another, so measure that on the live world instead.
     const overlap = await ev(() => {
-      const P = window.HX.cars.filter((c) => c.ai && c.ai.pol && !c.wreck);
-      let bad = 0;
+      const HX = window.HX, P = HX.cars.filter((c) => c.ai && c.ai.pol && !c.wreck);
+      // Two cars door to door are *touching*, which the chase is supposed to allow - a flat 2.2 m called
+      // that "inside each other", and called a bike beside a car the same. What cannot happen legitimately
+      // is one car well inside another's body, so measure against their actual widths.
+      const hw = (c) => { try { return HX.VEH.phys(c).S.hw || 1; } catch (e) { return 1; } };
+      let bad = 0, closest = 99;
       for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
-        if (Math.hypot(P[i].pos.x - P[j].pos.x, P[i].pos.z - P[j].pos.z) < 2.2) bad++;
+        const d = Math.hypot(P[i].pos.x - P[j].pos.x, P[i].pos.z - P[j].pos.z);
+        const touch = hw(P[i]) + hw(P[j]);
+        closest = Math.min(closest, +(d / touch).toFixed(2));
+        if (d < touch * 0.6) bad++;
       }
-      return { pairsInsideEachOther: bad, police: P.length };
+      return { pairsInsideEachOther: bad, police: P.length, closestAsShareOfTouching: closest };
     });
     check('30. no police car is inside another', overlap.pairsInsideEachOther === 0, overlap);
     check('30. the spawner refuses bad points rather than forcing them', T.spawnOk > 0,
