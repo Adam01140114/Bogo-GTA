@@ -203,7 +203,9 @@ function box(g, cx, cz, w, d, y0, y1, yaw, hex, roofHex, win){
   const side = typeof hex === 'number' ? hex3(hex) : hex;
   for (let k = 0; k < 4; k++) {
     const a = P[k], b = P[(k + 1) % 4], len = k % 2 ? d : w, u1 = win ? Math.round(len / 3.2) : 0, v1 = win ? Math.max(1, Math.round((y1 - y0) / 3.4)) : 0;
-    quad(win || g, [a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y1, b[1]], [a[0], y1, a[1]], side, win ? [0, 0, u1, 0, u1, v1, 0, v1] : null);
+    // (wound top-first so the face points out of the box: bottom-first winds all four sides inward, the walls'
+    // front-side materials then cull them, and you see into every building from the street)
+    quad(win || g, [a[0], y1, a[1]], [b[0], y1, b[1]], [b[0], y0, b[1]], [a[0], y0, a[1]], side, win ? [0, v1, u1, v1, u1, 0, 0, 0] : null);
   }
   quad(g, [P[0][0], y1, P[0][1]], [P[3][0], y1, P[3][1]], [P[2][0], y1, P[2][1]], [P[1][0], y1, P[1][1]], roofHex !== undefined ? roofHex : side);
 }
