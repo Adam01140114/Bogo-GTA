@@ -259,6 +259,20 @@ at 60 by vsync, so the percentiles show the frames that went over 16.7 ms):
 25 restarts in a row, heap after a forced GC: 37 → 68 MB here; the same loop on main before this work: 36 → 77 MB
 (the creep is older than destruction: see HANDOFF §5).
 
+**30-minute soak at the top wanted level** (`node tools/destruct-soak.js 30 max`, with the wanted director on, level
+10 the whole time): passed. No page errors, no NaN, never over a budget (most at once: 140 parts, 99 chunks, 319
+solids), the heap 71 → 91 MB after a GC, and 1 871 things broken, 175 explosions, 39 rollovers. One line a minute:
+
+| minute | fps | frame ms p50 / p95 / p99 | bodies | solids | cars / police |
+|---|---|---|---|---|---|
+| 1 | 56 | 16.7 / 23.3 / 68.8 | 211 | 48 | 47 / 16 |
+| 10 | 60 | 16.6 / 18.0 / 20.3 | 240 | 107 | 51 / 20 |
+| 20 | 54 | 16.6 / 19.4 / 101.5 | 331 | 238 | 72 / 25 |
+
+The soak showed solid debris piling up hundreds of metres behind the car (still bounded by the budget). Since then
+any piece more than 320 m from every player is put away whenever new debris is made; the prop's run record keeps it
+broken if you come back.
+
 Not measured: a real phone (the low preset is what phones get), a slow desktop GPU.
 
 ## Limits (what it doesn't do)

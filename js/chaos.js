@@ -79,15 +79,18 @@ function unitFor(units){
   if (!mix) return 'police';
   const n = (m) => { let k = 0; for (const c of units) if (vt(c) === m) k++; return k; };
   if (n('tank') < (TANKS[lv] || 0) && C.tankT <= 0) { C.tankT = 18; return 'police:tank'; }
-  let r = Math.random();
-  for (const [k, w] of mix) { r -= w; if (r < 0) return KIND[k] || ('police:' + k); }
-  return 'police';
+  let r = Math.random(), kind = 'police';
+  for (const [k, w] of mix) { r -= w; if (r < 0) { kind = KIND[k] || ('police:' + k); break; } }
+  // the wanted director (js/wanted.js) may swap it for one that suits the place or fits the budget better
+  return HX.WANTED && HX.WANTED.pick ? HX.WANTED.pick(units, kind) : kind;
 }
 const crewFor = (c) => { const k = vt(c); return CREW[k] !== undefined ? CREW[k] : 2; };
 // the level has moved on and the units on your tail are the old mix (police cars from the early levels keep every
 // slot otherwise): the kind there's most too much of drops back, the one furthest away first (js/police.js, at most
 // one every couple of seconds); from level 8 the army takes over from the police altogether
 function retire(units, full){
+  // (an encounter's units, and the special ones, are the wanted director's: they are not the level's mix)
+  units = units.filter((c) => !(c.ai && c.ai.enc) && !c.special);
   const lv = level(); if (!MIX[Math.min(10, lv)] || !units.length) return null;
   const share = { police: 1 }, n = {};
   for (const [k, w] of MIX[Math.min(10, lv)]) { share[k] = w; share.police -= w; }
@@ -910,7 +913,7 @@ window.HeistChaos = {
     // a little camera shake, near where something happened (every local player)
     if (!HX.shake) HX.shake = (x, z, amt, r) => { for (const p of HX.G.players) { if (p.remote || p.bot) continue; const d = hyp(p.pos.x - x, p.pos.z - z); if (d < r) p.shake = Math.max(p.shake || 0, amt * (1 - d / r)); } };
     HX.CHAOS = {
-      unitFor, crewFor, retire, boom: (x, y, z, r, dmg, o) => boom(x, y, z, r, dmg, o), clear: clearAll,
+      unitFor, crewFor, retire, MIX, boom: (x, y, z, r, dmg, o) => boom(x, y, z, r, dmg, o), clear: clearAll,
       fx: { puff, fire, glowTex: () => MAT.glowTex },
       get mines(){ return HX.G.host ? C.mines : [...C.net.mines.values()]; }, get air(){ return C.air; }, get shots(){ return C.shots; }, get strike(){ return C.strike; }, stats: C.stats,
       debug: { mine: (x, z) => addMine(++C.mid, x, z), ship: () => spawnShip(), downShip: () => { const s = C.air.find((a) => a.kind === 'ship' && a.state !== 'down'); if (s) shipHurt(s, 9999, s.pos, null); return !!s; }, strike: (bomber) => { if (C.strike) return false; return launchStrike(!!bomber); }, shoot: (c) => { if (c && c.gun) c.gun.t = 0; } }

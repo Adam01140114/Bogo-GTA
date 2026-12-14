@@ -54,7 +54,9 @@ async function openPage(t, opts = {}) {
   page.on('console', (m) => { if (m.type() === 'error') t.errors.push(`${label} ${m.type()} ${m.text()}`); });
   page.on('response', (r) => { if (r.status() >= 400) t.errors.push(`${label} HTTP ${r.status()} ${r.url().replace(t.base, '')}`); });
   // (the game opens in the endless world; the older tests are about the hand-made one: ?classic unless asked)
-  await page.goto(`${t.base}/${opts.query !== undefined ? opts.query : '?classic'}`, { waitUntil: 'load', timeout: 180000 });
+  // (the tests were written for the chase camera: they get it unless they ask for the top view, opts.view 'top')
+  const q0 = opts.query !== undefined ? opts.query : '?classic', q1 = /view=/.test(q0) || opts.view === 'top' ? q0 : q0 + (q0.indexOf('?') >= 0 ? '&' : '?') + 'view=chase';
+  await page.goto(`${t.base}/${q1}`, { waitUntil: 'load', timeout: 180000 });
   await page.waitForFunction(() => window.HX && window.HX.G && !document.getElementById('loading'), { timeout: 180000, polling: 500 });
   t.pages.push(page);
   return page;

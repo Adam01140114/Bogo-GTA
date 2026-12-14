@@ -422,7 +422,7 @@ function spawnPoint(f, dmin, dmax, ahead){
       if (!n.links || !n.links.length) continue;
       const dx = n.x - f.x, dz = n.z - f.z, d = hyp(dx, dz);
       if (d < dmin || d > dmax * (pass ? 1.6 : 1)) { if (PUR && pass) PUR.reject('distance'); continue; }
-      if (Math.abs(n.x) > 1090 || Math.abs(n.z) > 1090) { if (PUR && pass) PUR.reject('off-world'); continue; }
+      if (!HX.ENDLESS && (Math.abs(n.x) > 1090 || Math.abs(n.z) > 1090)) { if (PUR && pass) PUR.reject('off-world'); continue; }      // (the endless world has no edge)
       let sc = Math.random();
       if (ahead) sc += (dx * ahead.x + dz * ahead.z) / d;
       if (sc <= bs) continue;
@@ -564,6 +564,8 @@ function spawnTick(dt){
   // the pacing wave decides how many of them may be on you right now (js/pursuit.js); it never ends the chase
   if (run && PUR) want = Math.max(1, Math.round(want * PUR.unitScale()));
   want = Math.min(want, CFG.maxUnits);
+  // the wanted director (js/wanted.js) holds it to what the level's budget pays for
+  if (run && HX.WANTED && HX.WANTED.want) want = HX.WANTED.want(units, want);
   // The escape run moved on a level: units of the old mix (js/chaos.js says which) drop back to make room.
   // One a cycle was enough when a full fleet was six cars; the fleet is bigger now, and at that rate level 8
   // still had SWAT trucks in it long after the army had taken over. A fleet already at strength clears two.
@@ -1640,7 +1642,15 @@ const HeistPolice = {
   debug: {
     crime: (k, amt, min, cap) => crime(k || 'debug', S.focus || HX.G.players[0].pos, amt || 0, min || 1, cap || 5, 'seen'),
     setStars(n){ const G = HX.G; S.heat = HEAT[n]; G.stars = n; if (n) { markSeen(S.focus || G.players[0].pos); S.hotT = G.missionT + 3 + 1.5 * n; } else clearWanted('debug'); },
-    block: (strip) => placeBlock(!!strip), heli: () => spawnHeli(), clear: () => clearWanted('debug'), unit: (m) => spawnUnit(m || 'chase')
+    block: (strip) => placeBlock(!!strip), heli: () => spawnHeli(), clear: () => clearWanted('debug'), unit: (m) => spawnUnit(m || 'chase'),
+    // a unit of this kind where the spawner's own rules allow (out of sight, at a distance): o.ahead true (ahead
+    // of where they're going), false (behind), or unset; o.dmin/dmax (m); o.mode ('chase'). js/wanted.js's encounters
+    place(kind, o){
+      o = o || {}; if (!S.focus || !S.fvel) return null;
+      const sp = hyp(S.fvel.x, S.fvel.z), dir = sp > 2 ? (o.ahead === true ? { x: S.fvel.x / sp, z: S.fvel.z / sp } : o.ahead === false ? { x: -S.fvel.x / sp, z: -S.fvel.z / sp } : null) : null;
+      const n = spawnPoint(S.focus, o.dmin || 95, o.dmax || 230, dir); if (!n) return null;
+      return placeAt(n, kind, o.mode || 'chase', kind === 'police:tank');
+    }
   }
 };
 window.HeistPolice = HeistPolice;

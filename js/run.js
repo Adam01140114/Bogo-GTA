@@ -25,8 +25,10 @@ const WRECK = { swat: [250, 'SWAT truck wrecked'], suv: [200, 'Special forces do
 const BEST = 'bogo-escape-best';
 const R = { active: false, t: 0, score: 0, scoreF: 0, level: 1, best: 0, newBest: false, wrecked: 0, smashed: 0, near: 0, crashes: 0, combo: 0, comboT: 0, nearCd: new Map(), wreckSeen: new Set(), pops: [], el: null };
 const fmt = (n) => Math.round(n).toLocaleString('en-US');
-function loadBest(){ try { return +localStorage.getItem(BEST) || 0; } catch (e) { return 0; } }
-function saveBest(v){ try { localStorage.setItem(BEST, String(Math.round(v))); } catch (e) { /* private mode */ } }
+// (one best per difficulty: Classic keeps the old key)
+const bestKey = () => { const m = HX && HX.WANTED ? HX.WANTED.mode : 'classic'; return m === 'classic' ? BEST : BEST + '-' + m; };
+function loadBest(){ try { return +localStorage.getItem(bestKey()) || 0; } catch (e) { return 0; } }
+function saveBest(v){ try { localStorage.setItem(bestKey(), String(Math.round(v))); } catch (e) { /* private mode */ } }
 const local = () => HX.G.players.filter((p) => !p.remote && !p.bot);
 const drivers = () => HX.G.players.filter((p) => !p.bot);          // (both players online: the score is shared)
 // points with a combo: things in quick succession multiply (o.plain: just the points, no combo; o.silent: no pop)
@@ -59,8 +61,9 @@ function stop(){
 function levelUp(lv){
   R.level = lv;
   try { HX.fire('level', lv); } catch (e) { /* nothing */ }
-  for (const p of local()) { try { HX.toastFor(p, 'Wanted level ' + lv, SUBS[lv - 1]); } catch (e) { /* nothing */ } }
-  try { if (HX.sfx && HX.sfx.wave) HX.sfx.wave(); } catch (e) { /* nothing */ }
+  // (js/wanted.js presents a level itself: its card, its sting)
+  if (!HX.WANTED) { for (const p of local()) { try { HX.toastFor(p, 'Wanted level ' + lv, SUBS[lv - 1]); } catch (e) { /* nothing */ } } }
+  try { if (HX.sfx && HX.sfx.wave && !HX.WANTED) HX.sfx.wave(); } catch (e) { /* nothing */ }
 }
 function tick(dt){
   const G = HX.G;
@@ -83,7 +86,10 @@ function tick(dt){
   // cop cars wrecked
   for (const o of HX.cars) if (o.wreck && (o.kind === 'police' || o.kind === 'patrol' || o.svc === 'police') && !R.wreckSeen.has(o.id)) { R.wreckSeen.add(o.id); R.wrecked++; const w = WRECK[o.v && o.v.vtype] || [150, 'Cop car wrecked']; award(w[0], w[1], o.pos); }
   R.score = Math.round(R.scoreF);
-  let lv = 1; for (let k = 0; k < LV.length; k++) if (R.score >= LV[k]) lv = k + 1;
+  // the level: the wanted director's (its heat: time and play, js/wanted.js); without it, the score's
+  let lv = 1;
+  if (HX.WANTED && HX.WANTED.on) lv = HX.WANTED.level;
+  else for (let k = 0; k < LV.length; k++) if (R.score >= LV[k]) lv = k + 1;
   if (lv > R.level) levelUp(lv);
   // the pop-ups
   for (const q of R.pops) q.t += dt;
@@ -110,7 +116,7 @@ window.HeistRun = {
       get combo(){ return R.combo; }, get comboT(){ return Math.max(0, R.comboT); },
       hud: hudText, start, stop, award, pop,
       summary: () => ({ score: R.score, best: R.best, newBest: R.newBest, t: R.t, level: R.level, wrecked: R.wrecked, smashed: R.smashed, near: R.near, crashes: R.crashes }),
-      debugAdd(n){ R.scoreF += n; }
+      debugAdd(n){ R.scoreF += n; if (HX.WANTED && HX.WANTED.on) HX.WANTED.debugScore(Math.round(R.scoreF)); }
     };
     HX.on('propbreak', (d) => { if (!R.active || !d || !d.by) return; const p = local().find((q) => q.car && q.car === d.by); if (p) { R.smashed++; if (!HX.DESTR) award(10, 'Smash', d.pos); } });     /* (js/destruct.js scores smashes when it's there) */
     HX.on('crash', (d) => {

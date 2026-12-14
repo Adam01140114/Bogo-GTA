@@ -31,6 +31,16 @@ const LINES = {
     'All units be advised, pursuit is now priority one.',
     'They are not stopping. Escalating.',
   ],
+  soon: [
+    'Control, they are still going. Requesting the next level up.',
+    'Dispatch, authorise escalation. This is not stopping.',
+    'All units stand by, we are about to go bigger.',
+  ],
+  act: [
+    'Control, they are still out there. Throw the book at them.',
+    'Dispatch, new plan. Same suspect.',
+    'Everyone who is left, on them. Everyone.',
+  ],
   heavy: [
     'Control, requesting the heavy units.',
     'This one is beyond patrol cars, dispatch.',
@@ -103,6 +113,13 @@ function squelch(){
   } catch (e) { /* audio not started yet */ }
 }
 
+// a line of its own (js/wanted.js: encounters say what they are)
+function sayLine(text){
+  if (!el || !text) return;
+  R.recent.push(text); while (R.recent.length > MEMORY) R.recent.shift();
+  R.line = fill(text); R.t = HOLD; R.gap = GAP;
+  squelch();
+}
 function say(kind, force){
   if (!el || R.gap > 0 && !force) return;
   const raw = choose(kind); if (!raw) return;
@@ -172,6 +189,6 @@ window.HeistRadio = {
     if (this._slow > 0.5) { this._slow = 0; try { this._tickUnits(); } catch (e) { /* never stop the game */ } }
     draw();
   },
-  say,
+  say, sayLine, LINES,
 };
 })();

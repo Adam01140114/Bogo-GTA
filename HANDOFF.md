@@ -94,6 +94,7 @@ The tests in `tools/` start their own server on a free port (see §7).
 | `index.html` | core — one owner at a time (the lead) |
 | `js/world.js`, `js/worldlook.js`, `js/regions.js`, `js/city.js` | the big world (layout, look, regions) + the town |
 | `js/vehicles.js`, `js/cars.js` | physics, collisions, props (kinds, geometry, how each breaks), debris bodies and solid debris, bikes, traffic, vehicle models |
+| `js/wanted.js` | the escape run's director: heat and the level (js/run.js takes it from here), the budget (js/police.js asks `want`, js/chaos.js asks `pick`), encounters by place, rare units, pressure, pacing, acts past the top, presentation (heat bar, cards, music), milestones, difficulty modes, the F8 panel, telemetry (`HX.WANTED`; see [`WANTED.md`](WANTED.md)) |
 | `js/destruct.js` | destruction above the physics: config and quality presets, materials, severity, the impact effects and sounds, the run's memory of what broke, damage zones, rollovers, explosive drums, tyre marks, the damage HUD, destruction points, settings, the overlay (F10) and the playground (`?playground`) (`HX.DESTR`; see [`DESTRUCTION.md`](DESTRUCTION.md)) |
 | `js/police.js` | wanted level, search area, helicopter, police AI |
 | `js/pursuit.js` | how the chase feels: config and presets, driver personalities, stuck recovery, separation, pacing, prediction, obstacle probing, telemetry. Steers nothing — see [`PURSUIT.md`](PURSUIT.md) |
@@ -302,6 +303,17 @@ Everything below is committed on `main` and checked with the headless tests in `
   throws 'isInterleavedBufferAttribute' in three r128); a wide box resting on four corners rocks forever unless
   damped when nearly still (`integrateBody`); `breakProp`'s helpers that report themselves (`squashProp`,
   `looseHeavy`) must not be reported again (`told`).
+- The camera (index.html `updateCam`, December 14): in a vehicle, `p.view` 'top' (the default; `?view=chase` for
+  the old start) or 'chase'; `p.viewW` blends them (0.75 s); `TOP` holds the top view's angle, distance and fov.
+  The top view cuts away whatever stands between it and the car: `HX.cutaway(mat)` patches a material's shader
+  (a cone round the line from the car to the camera, above 1.2 m; uniforms `CUT`, set per view in the render loop);
+  js/endless.js registers its walls and solid materials, js/vehicles.js the props'. The fog is pushed back by the
+  camera's distance while a top view renders. Aiming: `topAim(p)` (the camera's ray through `p.cur`, to the first
+  thing it meets; the shot goes from the car to it); `p.shotO / p.shotD` is every shot's ray (js/police.js
+  `heliShotTest` and js/chaos.js `shipShotTest` use it). Drivers can shoot (`canShoot`); on a pad they fire with RB.
+- The police helicopter's pilot (js/police.js `heliPilot`): a shot within 0.95 m of the cockpit (1.28 m ahead of
+  the middle, 0.28 up) kills it; `heliFall` with `h.pilot` dives towards a spot 20 m off your road ahead and goes
+  up through `HX.CHAOS.boom` (12 m, 230).
 - The heap creeps about 1.3-1.6 MB per run restart (25 restarts, after a forced GC: 36 -> 77 MB on main before the
   destruction work, 37 -> 68 MB after). Not found yet; not destruction's (it was there before).
 - Online in the endless world was broken until December 10: the guest's page threw on every world message
@@ -325,6 +337,9 @@ the hand-made one and the bank job) and plays as an escape run (js/run.js); see 
 tanks, gunships, airstrikes and total war (js/chaos.js; see §5 "The crazier levels").
 **Stage 4 done (December 12, "Implement what's next"):** juice: crash shake and hit-stop, takedowns, slow motion
 on your wreck, the combo meter, speed lines, the near-miss whoosh (js/juice.js; see §5 "Juice").
+**December 14 (the owner):** top-down camera by default with right-click to the chase view, shooting the
+helicopter (and its pilot), solid ramps. **The wanted director** (the owner's "Wanted-Level Escalation and Dynamic
+Difficulty" brief): js/wanted.js, WANTED.md.
 **Destruction done (December 14, the owner's "Premium Destruction, Collision Physics, and Environmental
 Interaction" brief):** materials, categories, energy-based breaking with damage that adds up, structures in steps,
 trees that fall, heavy things that slide, solid debris cars hit and drivers see, chain reactions, explosive drums,
@@ -405,6 +420,9 @@ The owner's list from December 9 (in this order):
     controlled hits; the endless world's memory, traffic, police and top level; 25 restarts) (about 8 min;
     screenshots tools/.out/destruct-*.png); `node tools/destruct-soak.js [minutes]` the long session (30 min by
     default); `node tools/destruct-probe.js` before/after numbers. See DESTRUCTION.md.
+  - `node tools/wanted.test.js`: the wanted brief's scenarios on three pages (one run: transitions, a jump over
+    levels, the budget, encounters by place, a bad placement, a rare unit, pacing, a hurt car, the top level's acts
+    and milestones, the music; modes, vehicles, low quality, far from the origin; restarts) (about 8 min).
   - `node tools/events.test.js`: the clock (density, mix, parking, people), every event's whole story in ordinary
     traffic, roadworks staged in town and the country (everyone through, no crashes, the lights take turns), a bus at
     its stop, trips, parking and pull-outs (about 9 min; screenshots tools/.out/events-*.png).

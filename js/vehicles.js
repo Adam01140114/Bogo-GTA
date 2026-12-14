@@ -57,6 +57,11 @@ const STATS = {
   suv: { m: 2300, hl: 2.48, hw: 1.06, a: 1.45, b: 1.5, cgH: 0.75, acc: 10.8, vmax: 46, brake: 17, mu: 1.56, assist: 0.72, eng: { idle: 30, red: 150, filt: 820 } },
   jeep: { m: 2500, hl: 2.32, hw: 1.1, a: 1.36, b: 1.36, cgH: 0.8, acc: 9.2, vmax: 41, mu: 1.48, assist: 0.7, eng: { idle: 26, red: 125, filt: 620 } },
   tank: { m: 42000, hl: 3.45, hw: 1.72, a: 1.75, b: 1.75, cgH: 1.0, acc: 3.8, vmax: 21, vrev: 6, brake: 9, mu: 2.4, steer: 0.95, sens: 40, hb: 1, assist: 0.95, rest: 0.02, gears: 3, eng: { idle: 16, red: 55, filt: 300, vol: 1.3 } },
+  // the wanted director's rare units (js/wanted.js): each a different problem, none simply better
+  juggernaut: { m: 9500, hl: 3.98, hw: 1.57, a: 2.3, b: 2.3, cgH: 1.55, acc: 6.5, vmax: 35, brake: 11, mu: 1.35, steer: 0.5, sens: 16, assist: 0.75, rest: 0.05, eng: { idle: 22, red: 95, filt: 480, vol: 1.2 } },
+  pocket: { m: 520, hl: 1.43, hw: 0.62, a: 0.8, b: 0.82, cgH: 0.32, acc: 16, vmax: 55, brake: 22, mu: 1.75, steer: 0.62, sens: 15, assist: 0.8, rest: 0.25, eng: { idle: 70, red: 320, type: 'square', filt: 2600, vol: 0.8 } },
+  dozer: { m: 16000, hl: 4.3, hw: 1.45, a: 2.2, b: 2.6, cgH: 1.3, acc: 3.6, vmax: 23, brake: 9, mu: 1.7, steer: 0.55, sens: 14, rest: 0.03, gears: 4, eng: { idle: 18, red: 70, filt: 380, vol: 1.3 } },
+  icecop: { m: 2300, hl: 2.35, hw: 1.02, a: 1.4, b: 1.4, cgH: 1.0, acc: 8.2, vmax: 39, brake: 15, mu: 1.3, steer: 0.58, assist: 0.65, eng: { idle: 34, red: 150, filt: 900 } },
   pickup: { m: 1900, hl: 2.32, hw: 1.02, a: 1.4, b: 1.44, cgH: 0.7, acc: 7, vmax: 35, mu: 1.32, eng: { idle: 28, red: 125, filt: 650 } },
   truck: { m: 6500, hl: 3.75, hw: 1.22, a: 2.0, b: 2.6, cgH: 1.2, acc: 4.2, vmax: 28, brake: 10, mu: 1.05, steer: 0.55, sens: 16, rest: 0.08, gears: 6, eng: { idle: 22, red: 90, filt: 480 } },
   bus: { m: 11000, hl: 5.62, hw: 1.28, a: 3.0, b: 3.3, cgH: 1.3, acc: 3.3, vmax: 24, brake: 9, mu: 1.0, steer: 0.62, sens: 18, rest: 0.06, eng: { idle: 20, red: 80, filt: 420 } },
@@ -798,14 +803,20 @@ function trimBodies(){
   let n = 0; for (let i = 0; i < BODIES.length; i++) { const b = BODIES[i]; if (!b.solid && b.kind !== 'chunk') n++; }
   for (let i = 0; i < BODIES.length && n > cap;) { const b = BODIES[i]; if (!b.solid && b.kind !== 'chunk') { dropBody(b); n--; if (D) D.stats.trimmed++; } else i++; }
 }
+function trimSolid(b, D){
+  if (b.prop) { const p = b.prop; saveProp(p); p.body = null; b.prop = null; p.state = 3; propMatrix(p); }
+  dropBody(b); if (D) D.stats.trimmedSolid++;
+}
 function trimSolids(){
   const D = DS(), cap = D ? D.CFG.budget.solids : 48;
+  // debris left far behind (the endless world drove on: the 30-minute soak had hundreds of pieces 300-750 m away) goes
+  // first, whatever the count - its place in the run records keeps the prop broken if the player ever comes back
+  for (const b of SOL.slice()) if (nearestPlayerD(b.p.x, b.p.z) > 320) trimSolid(b, D);
   while (SOL.length > cap) {
     let worst = null, wd = -1;
     for (const b of SOL) { const d = nearestPlayerD(b.p.x, b.p.z); if (d > wd) { wd = d; worst = b; } }
     if (!worst || wd < 60) break;
-    if (worst.prop) { const p = worst.prop; saveProp(p); p.body = null; worst.prop = null; p.state = 3; propMatrix(p); }
-    dropBody(worst); if (D) D.stats.trimmedSolid++;
+    trimSolid(worst, D);
   }
 }
 // an explosion (js/chaos.js) throws the debris round it about too

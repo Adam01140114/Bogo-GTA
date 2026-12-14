@@ -49,8 +49,10 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
       await goLevel(lv); await H.sleep(400);       // (the level moves up on the game's next step)
       mix[lv] = await ev(() => { const HX = window.HX;
         const n = {}, fake = [];
+        if (HX.WANTED) HX.WANTED.pickOff = true;           // (this is js/chaos.js's own mix: the director's swaps for the place are js/wanted.js's test)
         window.HeistChaos.state.tankT = 0;
         for (let i = 0; i < 300; i++) { const k = HX.CHAOS.unitFor(fake).replace('police:', ''); n[k] = (n[k] || 0) + 1; if (k === 'tank') { fake.push({ v: { vtype: 'tank' } }); window.HeistChaos.state.tankT = 0; } }
+        if (HX.WANTED) HX.WANTED.pickOff = false;
         return n; });
     }
     // the light road units carry levels 1-5 - patrol cars, bikes and interceptors; the heavy ones start at 6
@@ -65,7 +67,7 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
 
     // ---------------------------------------------------------------- 3. a live run through levels 6-10
     // (the getaway car is topped up and the damage it takes counted, so the run lasts; the autopilot drives away)
-    await ev(() => { const HX = window.HX; HX.RUN.start(); HX.G.step = 'run'; window.__dmg = { car: 0 };
+    await ev(() => { const HX = window.HX; HX.RUN.start(); HX.G.step = 'run'; if (HX.WANTED && HX.WANTED.restart) { HX.WANTED.restart(); HX.WANTED.encOff = true; }   /* (js/chaos.js's own units and weapons here: the director's encounters - spikes, roadblocks - have js/wanted.js's test) */ window.__dmg = { car: 0 };
       window.__keep = setInterval(() => { const p = HX.G.players[0], c = p.car; if (c && c.hp < c.maxHp) { window.__dmg.car += c.maxHp - c.hp; c.hp = c.maxHp; } if (p.hp < 100 && !p.down) p.hp = 100; }, 200); });
     ev(() => window.__AP.escape(600000)).catch(() => {});
     await goLevel(6);
@@ -101,7 +103,8 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
       return null; });
     let tank = null, shell = null;
     await ev(() => { window.__yaw = 0; clearInterval(window.__yawIv); window.__yawIv = setInterval(() => { const u = window.__tank; if (u && u.gun) window.__yaw = Math.max(window.__yaw, Math.abs(u.gun.yaw)); }, 50); });
-    for (let k = 0; k < 8 && !shell; k++) { tank = (await placeTank()) || tank; shell = await until(() => window.HX.CHAOS.stats.shells > 0, 4000); }
+    const sh0 = await ev(() => window.HX.CHAOS.stats.shells);   // (other tanks may have fired already: count from here)
+    for (let k = 0; k < 8 && !shell; k++) { tank = (await placeTank()) || tank; shell = await until((sh0) => window.HX.CHAOS.stats.shells > sh0, 4000, sh0); }
     await H.sleep(600);
     await ev(() => clearInterval(window.__yawIv));
     check('level 9: a tank turns its turret and fires its cannon', !!tank && !!shell && (await ev(() => window.__yaw)) > 0.2, await ev(() => ({ shells: window.HX.CHAOS.stats.shells, maxYaw: +window.__yaw.toFixed(3) })));
@@ -154,7 +157,7 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
     check('...the car comes back down', landed <= 0.3, landed);
     // a close shave scores
     await reviveRun(9);
-    await ev(() => { const HX = window.HX; HX.RUN.start(); HX.G.step = 'run'; HX.CHAOS.clear(); });
+    await ev(() => { const HX = window.HX; HX.RUN.start(); HX.G.step = 'run'; if (HX.WANTED && HX.WANTED.restart) { HX.WANTED.restart(); HX.WANTED.encOff = true; }   /* (js/chaos.js's own units and weapons here: the director's encounters - spikes, roadblocks - have js/wanted.js's test) */ HX.CHAOS.clear(); });
     await H.sleep(1400);
     const s0 = await ev(() => window.HX.RUN.score);
     await ev(() => { const HX = window.HX, p = HX.G.players[0], c = p.car || p; HX.CHAOS.boom(c.pos.x + Math.cos(c.h || 0) * 11, 0.5, c.pos.z - Math.sin(c.h || 0) * 11, 5.5, 120); });
@@ -170,8 +173,9 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? '  ok   
       const hp0 = sh.hp; for (let i = 0; i < 3; i++) HX.fire('shot', { pos: p.pos, by: p }); return { hp0, hp: sh.hp }; });
     check('the crew\'s shots hit a gunship', shotAt.hp < shotAt.hp0, shotAt);
     const g0 = await ev(() => ({ score: window.HX.RUN.score, booms: window.HX.CHAOS.stats.booms }));
-    await ev(() => window.HX.CHAOS.debug.downShip());
-    const crashed = await until((g0) => window.HX.CHAOS.stats.booms > g0.booms && !window.HX.CHAOS.air.some((a) => a.kind === 'ship') ? { gain: window.HX.RUN.score - g0.score } : 0, 15000, g0);
+    await ev(() => { const A = window.HX.CHAOS.air; window.__ship = A.find((a) => a.kind === 'ship' && a.state !== 'down'); return window.HX.CHAOS.debug.downShip(); });
+    // (that ship: at level 9-10 another one may come in meanwhile)
+    const crashed = await until((g0) => window.HX.CHAOS.stats.booms > g0.booms && window.HX.CHAOS.air.indexOf(window.__ship) < 0 ? { gain: window.HX.RUN.score - g0.score } : 0, 15000, g0);
     check('...shot down, it falls and blows up where it lands (+500)', !!crashed && crashed.gain >= 500, crashed);
     // a wrecked tank is worth 600
     const w0 = await ev(() => window.HX.RUN.score);
