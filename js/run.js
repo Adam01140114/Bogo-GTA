@@ -112,7 +112,7 @@ window.HeistRun = {
       summary: () => ({ score: R.score, best: R.best, newBest: R.newBest, t: R.t, level: R.level, wrecked: R.wrecked, smashed: R.smashed, near: R.near, crashes: R.crashes }),
       debugAdd(n){ R.scoreF += n; }
     };
-    HX.on('propbreak', (d) => { if (!R.active || !d || !d.by) return; const p = local().find((q) => q.car && q.car === d.by); if (p) { R.smashed++; award(10, 'Smash', d.pos); } });
+    HX.on('propbreak', (d) => { if (!R.active || !d || !d.by) return; const p = local().find((q) => q.car && q.car === d.by); if (p) { R.smashed++; if (!HX.DESTR) award(10, 'Smash', d.pos); } });     /* (js/destruct.js scores smashes when it's there) */
     HX.on('crash', (d) => {
       if (!R.active || !d || d.impact < 14) return;
       // (the host's own copy of a crash with the other player's car is a shadow of it: that page reports the real one)

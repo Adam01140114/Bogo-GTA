@@ -40,6 +40,16 @@ Play it in the browser: https://adam01140114.github.io/Bogo-GTA/ (solo and split
 - **The big moments:** a big crash shakes the camera and freezes the game for a blink; ram a police car until it's
   wrecked for a **TAKEDOWN!** (slow motion, +50); your own car wrecked goes into a long slow motion. A combo meter
   counts the chain of points in a row, speed lines stream past at full speed and on nitro, near misses whoosh.
+- **Everything breaks by the same rules.** Light things go flying; fences break where you hit them (a hole your
+  size); signs bend, then snap; crate stacks tumble apart; dumpsters and concrete barriers slide (a bus shoves them,
+  a hatchback bounces off); bus shelters lose their glass, then fold; billboards lean, then come down; sheds lose
+  their front, then collapse; trees sway, then fall the way you pushed them and lie across the road; red drums
+  catch and blow. What you broke stays broken for the run. Debris that's moving breaks what it hits (chain
+  reactions); debris at rest is something the traffic and the police drive round. Your car shows where it's hurt
+  (the little car by your health bar), smokes where it's hurt, and a hard side hit can roll it over (it rights
+  itself). Points for smashing things, "Timber!", chain reactions, debris takedowns and rollovers.
+  `?playground` is a test ground (fourteen lanes of things, pick a vehicle and a speed); F10 shows the physics.
+  See DESTRUCTION.md.
 - **It ends** when you're busted (stopped with an officer at your door, or caught on foot) or everyone is down.
   Your car wrecked? Get out and steal another. **Run again** gives you a new world; your best score is kept.
 - The world: `js/endless.js` makes it from a seed (`?seed=123` to pick one); traffic drives to places, parks and
@@ -197,7 +207,11 @@ modules in `js/` that plug into it through the `HX` object; each one is optional
 - `world.js`: the big world's layout: roads, junctions, areas, the river, the bridges, parking spots, the map.
 - `worldlook.js` and `regions.js`: what the big world looks like (ground, roads, water, bridges, the tunnel,
   hills and forests; then every region), drawn with the town's kit and hidden past the fog.
-- `vehicles.js`: driving physics, crashes, breakable street props, motorcycles, traffic and parked cars, water.
+- `vehicles.js`: driving physics, crashes, breakable props (street furniture, fences, trees, heavy movable things,
+  structures) and their debris, motorcycles, traffic and parked cars, water.
+- `destruct.js`: destruction above the physics: materials, severity, effects and sounds, the run's memory of what
+  broke, damage zones, rollovers, explosive drums, tyre marks, the damage HUD, points, the detail and motion settings,
+  the F10 overlay and the `?playground` (DESTRUCTION.md).
 - `police.js`: the wanted level, the search circle, police tactics, the helicopter, roadblocks and spike strips.
 - `traffic.js`: the traffic's drivers: what each one sees, its temper, and how it decides (passing, giving way,
   pulling over, getting out of jams); where each is going (routes, parking, buses); how busy the roads are by the hour.

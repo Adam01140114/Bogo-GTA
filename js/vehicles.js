@@ -7,7 +7,10 @@
 //  - bodyVsCars(pos, onHit): people are pushed out of vehicles and street furniture
 //  - populate(dt): traffic on HX.roads around the players, parked cars and bikes on HX.parkSpots
 //  - steer / follow: physics-aware AI driving for the police
-// plus HX.props (breakable street furniture), water, engine / tyre / crash sounds and the bikes' riders.
+// plus HX.props (breakable street furniture, trees, heavy movable things), the debris they become (solid debris
+// is pushed, tipped and driven into like a small car, and the drivers see it once it rests), water, engine /
+// tyre / crash sounds and the bikes' riders. js/destruct.js (HX.DESTR) is the rest of the destruction system:
+// its config, materials, severity, effects, the run's memory of what broke, vehicle damage zones and rollovers.
 (function(){
 'use strict';
 
@@ -26,6 +29,7 @@ const G = () => HX.G;
 const near = (x, z, r) => { const vs = HX.views; if (!vs || !vs.length) return true; for (const v of vs) { const p = v.p && v.p.pos; if (p && Math.abs(p.x - x) < r && Math.abs(p.z - z) < r) return true; } return false; };
 const PERF = { drive: 0, collide: 0, props: 0, populate: 0, frame: 0, n: 0 };
 const now = () => performance.now();
+const DS = () => (HX && HX.DESTR) || null;
 
 // ================================================================ vehicle stats
 // m kg, hl/hw half length/width (m), a/b: centre of mass to the front/rear axle, cgH: its height, acc: full-throttle
@@ -114,6 +118,8 @@ function drive(c, thr, steer, hand, dt){
   sync(c, P);
   thr = clamp(+thr || 0, -1, 1); steer = clamp(+steer || 0, -1, 1); hand = !!hand;
   if (c.wreck || P.sink > 0) { thr = 0; steer = 0; hand = true; }
+  if (c.tipped) { thr = 0; steer = 0; hand = true; }
+  else if (c.pull) steer = clamp(steer + c.pull, -1, 1);
   c.thrIn = thr;
   // the wheel follows the stick: quick back to the middle, a little slower out (keys are all-or-nothing)
   const back = Math.abs(steer) < Math.abs(c.steer || 0) || steer * (c.steer || 0) < 0;
@@ -130,7 +136,7 @@ function integrate(c, P, S, thr, hand, dt){
   const vf = P.vx * fx + P.vz * fz, vr = P.vx * rx + P.vz * rz, avf = Math.abs(vf);
   let wl = -P.w;   // the yaw rate, + = turning right
   const m = S.m, L = S.L, I = S.I;
-  const mu = S.mu * (c.gripMul === undefined ? 1 : c.gripMul) * (c.wreck ? 0.6 : 1);
+  const mu = S.mu * (c.gripMul === undefined ? 1 : c.gripMul) * (c.wreck ? 0.6 : 1) * (c.tipped ? 0.5 : 1) * (c.dmgGrip || 1);
   // in the air (off a ramp or thrown by a blast, js/chaos.js hops()): no grip and no engine; it keeps its way and
   // turns a little with the stick
   if ((c.hopY || 0) > 0.25) {
@@ -142,7 +148,7 @@ function integrate(c, P, S, thr, hand, dt){
   }
   // nitro (js/pickups.js sets c.nitroT): a much higher top speed and a big shove
   const nos = (c.nitroT || 0) > 0 && !c.wreck;
-  const vmax = S.vmax * (c.maxSpdMul === undefined ? 1 : c.maxSpdMul) * (c.hp < c.maxHp * 0.25 ? 0.8 : 1) * (nos ? 1.38 : 1);
+  const vmax = S.vmax * (c.maxSpdMul === undefined ? 1 : c.maxSpdMul) * (c.hp < c.maxHp * 0.25 ? 0.8 : 1) * (nos ? 1.38 : 1) * (c.dmgV || 1);
   // parked with the brake on: stay put
   if (hand && Math.abs(thr) < 0.05 && avf < 0.25 && Math.abs(vr) < 0.25 && Math.abs(wl) < 0.25) { P.vx = 0; P.vz = 0; P.w = 0; P.skid = 0; return; }
   const delta = (c.steer || 0) * S.steer / (1 + avf / S.sens);
@@ -151,7 +157,7 @@ function integrate(c, P, S, thr, hand, dt){
   const Fzf = m * (G9 * S.b / L - wt), Fzr = m * (G9 * S.a / L + wt);
   // engine, brakes, rolling and air
   let Fdrive = 0, Fbrake = 0;
-  if (thr > 0.02) { if (vf < -0.5) Fbrake += m * S.brake * thr; else { const q = Math.max(0, vf) / vmax; Fdrive = m * S.acc * thr * Math.max(0, 1 - q * q) * (nos ? 2.2 : 1); } }
+  if (thr > 0.02) { if (vf < -0.5) Fbrake += m * S.brake * thr; else { const q = Math.max(0, vf) / vmax; Fdrive = m * S.acc * thr * Math.max(0, 1 - q * q) * (nos ? 2.2 : 1) * (c.dmgA || 1); } }
   else if (thr < -0.02) { if (vf > 0.5) Fbrake += m * S.brake * -thr; else { const q = Math.max(0, -vf) / S.vrev; Fdrive = m * S.acc * 0.65 * thr * Math.max(0, 1 - q * q); } }
   else Fbrake += m * 0.9;
   if (hand) Fbrake += m * (Math.abs(thr) < 0.05 ? 8 : 3.5);
@@ -309,8 +315,8 @@ function resolve(A, PA, B, PB, nx, nz, px, pz, depth, e, muF, corrK){
   return -vn;
 }
 // remember the hardest hit of the tick on a car: its speed change, the contact, the direction into the car
-function note(c, P, other, dv, impact, px, pz, inx, inz, kind){
-  if (!P.hit || dv > P.hit.dv) P.hit = { dv, impact, px, pz, inx, inz, other, kind };
+function note(c, P, other, dv, impact, px, pz, inx, inz, kind, box){
+  if (!P.hit || dv > P.hit.dv) P.hit = { dv, impact, px, pz, inx, inz, other, kind, box };
   if (impact > 3) P.crashT = Math.max(P.crashT, 0.35);
 }
 
@@ -325,7 +331,7 @@ function worldHit(c, P, S, dt, detectOnly){
   let worst = 0;
   for (let i = 0; i < list.length; i++) {
     const b = list[i];
-    if (b.off || b.camOnly || b.y1 < 0.45 + cy || b.y0 > 1.1 + cy || b.car) continue;        // (in the air: over the low ones)
+    if (b.off || b.camOnly || b.soft || b.y1 < 0.45 + cy || b.y0 > 1.1 + cy || b.car) continue;        // (in the air: over the low ones; soft: resting debris, hit as a body)
     if (c.pos.x + R < b.x0 || c.pos.x - R > b.x1 || c.pos.z + R < b.z0 || c.pos.z - R > b.z1) continue;
     WB.x = (b.x0 + b.x1) / 2; WB.z = (b.z0 + b.z1) / 2; WB.hl = (b.z1 - b.z0) / 2; WB.hw = (b.x1 - b.x0) / 2;
     if (!sat(CB, WB)) continue;
@@ -341,7 +347,7 @@ function worldHit(c, P, S, dt, detectOnly){
       P.scrapeT -= dt;
       if (P.scrapeT <= 0 && near(px, pz, 60)) { P.scrapeT = 0.05; sparks(px, 0.5, pz, 2, tv); if (Math.random() < 0.3) SND.scrape(c, tv); }
     }
-    if (imp > 2) note(c, P, null, IMP.j * P.im, imp, px, pz, nx, nz, 'wall');
+    if (imp > 2) note(c, P, null, IMP.j * P.im, imp, px, pz, nx, nz, 'wall', b);
     if (imp > worst) worst = imp;
   }
   return worst;
@@ -400,6 +406,7 @@ function collide(dt){
   }
   const tp = now();
   propsVsCars(dt);
+  solids(dt);
   PERF.props += now() - tp;
   // after the pushes: the public fields, damage, water
   for (let i = 0; i < cars.length; i++) {
@@ -456,6 +463,8 @@ function processHit(c, P){
   if (dv > 12 && near(c.pos.x, c.pos.z, 50)) glassBits(c, { x: lx, y: 1.0, z: lz }, 0xcfe6f2);
   // a bike in a hard crash throws its riders
   if (v.bike && (dv > 8 || H.impact > 11)) throwRiders(c, P, H);
+  // where it was hit (damage zones), whether it tips, the effects of what it hit (js/destruct.js)
+  const D = DS(); if (D) { try { D.carHit(c, P, H, lx, lz, inx, inz); } catch (e) { console.warn('destruct carHit', e); } }
 }
 function wrecked(c, P){
   P.wreckFx = true;
@@ -480,8 +489,10 @@ const chunkFree = [];
 const tq = { q: null, v: null, m: null };
 function body(o){
   const b = Object.assign({ p: new T.Vector3(), v: new T.Vector3(), q: new T.Quaternion(), w: new T.Vector3(), m: 10, iI: 1, pts: [], e: 0.25, mu: 0.6, sleep: 0, asleep: false,
-    life: 10, age: 0, fade: 1, kind: 'part', obj: null, prop: null, ci: -1, scale: new T.Vector3(1, 1, 1), r: 0.5 }, o);
+    life: 10, age: 0, fade: 1, kind: 'part', obj: null, prop: null, ci: -1, scale: new T.Vector3(1, 1, 1), r: 0.5,
+    solid: false, gen: 0, by: null, ce: null, co: null, bb: null, soft: null }, o);
   BODIES.push(b);
+  if (b.kind !== 'chunk') trimBodies();
   return b;
 }
 function boxPts(sx, sy, sz){ const out = []; for (let i = 0; i < 8; i++) out.push(new T.Vector3((i & 1 ? 0.5 : -0.5) * sx, (i & 2 ? 0.5 : -0.5) * sy, (i & 4 ? 0.5 : -0.5) * sz)); return out; }
@@ -497,7 +508,7 @@ function partFly(c, P, d, dx, dz, dv, blast){
   b.p.copy(o.position); b.q.copy(o.quaternion);
   b.v.set((P.vx || 0) * 0.7 - ox / ol * k * 0.5 + rnd(-1, 1), rnd(2.5, 5) + (blast ? 5 : 0), (P.vz || 0) * 0.7 - oz / ol * k * 0.5 + rnd(-1, 1));
   b.w.set(rnd(-8, 8), rnd(-6, 6), rnd(-8, 8));
-  while (BODIES.length > QMAX) dropBody(BODIES[0]);
+  trimBodies();
 }
 function chunkMesh(){
   if (CHUNK) return CHUNK;
@@ -514,7 +525,8 @@ const CCOL = new T_Color();
 function T_Color(){ return null; }
 function chunk(x, y, z, sx, sy, sz, hex, vx, vy, vz, life){
   chunkMesh();
-  if (!chunkFree.length) { const old = BODIES.find(b => b.ci >= 0); if (old) dropBody(old); if (!chunkFree.length) return null; }
+  const D = DS(), cap = D ? D.q('chunks') : 240;
+  if (!chunkFree.length || 240 - chunkFree.length >= cap) { const old = BODIES.find(b => b.ci >= 0); if (old) dropBody(old); if (!chunkFree.length) return null; }
   const ci = chunkFree.pop();
   const col = new T.Color(hex).convertSRGBToLinear(); CHUNK.setColorAt(ci, col); CHUNK.instanceColor.needsUpdate = true;
   const m = Math.max(0.3, sx * sy * sz * 500);
@@ -525,9 +537,16 @@ function chunk(x, y, z, sx, sy, sz, hex, vx, vy, vz, life){
 }
 function dropBody(b){
   const i = BODIES.indexOf(b); if (i >= 0) BODIES.splice(i, 1);
+  if (b.solid) { const k = SOL.indexOf(b); if (k >= 0) SOL.splice(k, 1); }
+  unSoft(b);
   if (b.obj && b.obj.parent) b.obj.parent.remove(b.obj);
+  if (b.obj && b.geoOwned && b.obj.geometry) b.obj.geometry.dispose();
   if (b.ci >= 0 && CHUNK) { CHUNK.setMatrixAt(b.ci, ZERO_M); CHUNK.instanceMatrix.needsUpdate = true; chunkFree.push(b.ci); b.ci = -1; }
-  if (b.prop) propSettled(b.prop, b);
+  if (b.prop) {
+    // a light prop's body that ran its course (or went over the budget): the prop is gone with it
+    const p = b.prop; b.prop = null;
+    if (p.body === b) { p.body = null; if (!p.gone) { p.state = 3; propMatrix(p); } }
+  }
 }
 let ZERO_M = null;
 const _r = { x: 0, y: 0, z: 0 };
@@ -538,8 +557,9 @@ function stepBodies(dt){
   for (let k = BODIES.length - 1; k >= 0; k--) {
     const b = BODIES[k];
     b.age += dt;
+    if (b.solid) { renderBody(b); continue; }          // (solids() moves them, in the fixed step)
     // a car driving through kicks it along (and wakes it)
-    if (b.age > 0.15) for (let i = 0; i < cars.length; i++) {
+    if (b.age > 0.15 && dt > 0) for (let i = 0; i < cars.length; i++) {
       const c = cars[i], sp = Math.abs(c.speed || 0);
       if (sp < 2.5) continue;
       const S = c.ph ? c.ph.S : null; if (!S) continue;
@@ -550,9 +570,9 @@ function stepBodies(dt){
       if (b.v.x * vx + b.v.z * vz > sp * sp * 0.9) continue;
       b.v.set(vx * rnd(1.0, 1.25) + rnd(-1, 1), rnd(1.5, 3.5) + sp * 0.06, vz * rnd(1.0, 1.25) + rnd(-1, 1));
       b.w.set(rnd(-9, 9), rnd(-9, 9), rnd(-9, 9)); b.asleep = false; b.sleep = 0;
-      if (b.prop && b.prop.K.snd && near(b.p.x, b.p.z, 40) && Math.random() < 0.5) SND.prop(b.prop.K.snd, Math.min(1, sp / 20), b.p.x, b.p.z);
+      if (b.prop && b.prop.K.snd && Math.random() < 0.5) propSound(b.prop.K, Math.min(1, sp / 20), b.p.x, b.p.z, near(b.p.x, b.p.z, 40));
     }
-    if (!b.asleep) integrateBody(b, dt);
+    if (!b.asleep && dt > 0) { integrateBody(b, dt); if (b.kind !== 'chunk' && b.r > 0.2) bodyWorldCircle(b); }
     // fading out at the end of its life (whole props stay until they're repaired)
     if (b.kind !== 'prop' && b.age > b.life) { b.fade -= dt * 1.5; if (b.fade <= 0) { dropBody(b); continue; } }
     renderBody(b);
@@ -590,15 +610,211 @@ function integrateBody(b, dt){
   if (minY < 0) p.y -= minY;
   w.multiplyScalar(Math.exp(-(touching ? 2.2 : 0.3) * dt));
   if (touching) { v.x *= Math.exp(-1.2 * dt); v.z *= Math.exp(-1.2 * dt); }
+  // nearly still on the ground: the corner-by-corner contacts leave a wobble; settle it (a wide box would rock forever)
+  const v2 = v.lengthSq(), w2 = w.lengthSq();
+  if (touching && v2 < 0.25 && w2 < 0.6) { const k = Math.exp(-6 * dt); v.multiplyScalar(k); w.multiplyScalar(k); }
   // asleep once it's still
-  if (touching && v.lengthSq() < 0.04 && w.lengthSq() < 0.09) { b.sleep += dt; if (b.sleep > 0.5) { b.asleep = true; v.set(0, 0, 0); w.set(0, 0, 0); } }
+  if (touching && v2 < (b.solid ? 0.12 : 0.04) && w2 < (b.solid ? 0.3 : 0.09)) { b.sleep += dt; if (b.sleep > (b.solid ? 0.35 : 0.5)) { b.asleep = true; v.set(0, 0, 0); w.set(0, 0, 0); } }
   else b.sleep = 0;
+  // limits: nothing flies faster than 45 m/s or spins faster than 25 rad/s; a bad number stops it (and is counted)
+  const vl = v.length(); if (vl > 45) v.multiplyScalar(45 / vl);
+  const wl2 = w.length(); if (wl2 > 25) w.multiplyScalar(25 / wl2);
+  if (!(isFinite(p.x) && isFinite(p.y) && isFinite(p.z) && isFinite(vl) && isFinite(wl2) && isFinite(q.x + q.y + q.z + q.w))) {
+    const D = DS(); if (D) D.stats.nan++;
+    v.set(0, 0, 0); w.set(0, 0, 0); if (!isFinite(q.x + q.y + q.z + q.w)) q.set(0, 0, 0, 1);
+    if (!(isFinite(p.x) && isFinite(p.y) && isFinite(p.z))) { b.fade = 0; p.set(0, -40, 0); }
+  }
   if (p.y < -30) b.fade = 0;
 }
 function renderBody(b){
   if (b.obj) { b.obj.position.copy(b.p); b.obj.quaternion.copy(b.q); if (b.fade < 1) b.obj.scale.setScalar(Math.max(0.001, b.fade)); return; }
   if (b.ci >= 0) { _sc.copy(b.scale).multiplyScalar(Math.max(0.001, b.fade)); _m4.compose(b.p, b.q, _sc); CHUNK.setMatrixAt(b.ci, _m4); return; }
   if (b.prop) propMatrixFromBody(b.prop, b);
+}
+
+// ================================================================ solid debris: in the way like a small car
+// A felled tree, a shoved dumpster, a toppled lamp post or billboard, a roof that landed: a body with a collision box
+// (ce half extents, co offset, in its own axes). Every tick (the fixed step, not the frame): it moves, it hits the
+// city's walls, cars hit it and it hits them back (the same impulses as car against car: a light car bounces off a
+// jersey barrier, a bus shoves it), solids hit each other, and one moving fast breaks the street furniture it meets
+// (the next generation of the chain: js/destruct.js bounds how deep a chain goes). At rest it is a box in the
+// colliders (soft: cars don't hit it there, they hit the body) so traffic and the police see something in the road.
+const SOL = [];
+let _ax = null, _ay = null, _az = null;
+function makeSolid(b, ce, co){
+  b.solid = true; b.ce = ce; b.co = co || new T.Vector3();
+  b.bb = { x: 0, z: 0, fx: 0, fz: 1, rx: 1, rz: 0, hl: 1, hw: 1, bot: 0, top: 1, R: 1 };
+  SOL.push(b); bodyBox(b);
+  trimSolids();
+}
+// its collision box laid flat: the bounding rectangle along the longer of its horizontal directions (+ how high it reaches)
+function bodyBox(b){
+  const q = b.q, ce = b.ce, co = b.co, o = b.bb;
+  _ax.set(1, 0, 0).applyQuaternion(q); _ay.set(0, 1, 0).applyQuaternion(q); _az.set(0, 0, 1).applyQuaternion(q);
+  const cx = b.p.x + _ax.x * co.x + _ay.x * co.y + _az.x * co.z, cy = b.p.y + _ax.y * co.x + _ay.y * co.y + _az.y * co.z, cz = b.p.z + _ax.z * co.x + _ay.z * co.y + _az.z * co.z;
+  const lx = ce.x * Math.hypot(_ax.x, _ax.z), ly = ce.y * Math.hypot(_ay.x, _ay.z), lz = ce.z * Math.hypot(_az.x, _az.z);
+  let ux, uz;
+  if (lx >= ly && lx >= lz) { ux = _ax.x; uz = _ax.z; } else if (ly >= lz) { ux = _ay.x; uz = _ay.z; } else { ux = _az.x; uz = _az.z; }
+  const ul = Math.hypot(ux, uz); if (ul < 1e-4) { ux = 1; uz = 0; } else { ux /= ul; uz /= ul; }
+  const vx = -uz, vz = ux;
+  o.hl = ce.x * Math.abs(_ax.x * ux + _ax.z * uz) + ce.y * Math.abs(_ay.x * ux + _ay.z * uz) + ce.z * Math.abs(_az.x * ux + _az.z * uz);
+  o.hw = ce.x * Math.abs(_ax.x * vx + _ax.z * vz) + ce.y * Math.abs(_ay.x * vx + _ay.z * vz) + ce.z * Math.abs(_az.x * vx + _az.z * vz);
+  const hy = ce.x * Math.abs(_ax.y) + ce.y * Math.abs(_ay.y) + ce.z * Math.abs(_az.y);
+  o.x = cx; o.z = cz; o.fx = ux; o.fz = uz; o.rx = vx; o.rz = vz; o.bot = cy - hy; o.top = cy + hy; o.R = Math.hypot(o.hl, o.hw);
+  return o;
+}
+const PSB = { vx: 0, vz: 0, w: 0, im: 0, iI: 0 }, PSO = { pos: { x: 0, z: 0 } }, PSA = { vx: 0, vz: 0, w: 0, im: 0, iI: 0 }, PSA0 = { pos: { x: 0, z: 0 } };
+const wake = (b) => { if (b.asleep) { b.asleep = false; b.sleep = 0; } unSoft(b); };
+function carVsBody(c, P, b){
+  const o = b.bb, cy = c.pos.y || 0;
+  if (o.bot > cy + 1.25 || o.top < cy + 0.08) return;          // over the car, or flat under it
+  if (Math.abs(c.pos.x - o.x) > P.S.R + o.R || Math.abs(c.pos.z - o.z) > P.S.R + o.R) return;
+  boxOf(c, CB);
+  if (!sat(CB, o)) return;
+  const nx = CT.nx, nz = CT.nz, px = CT.px, pz = CT.pz, depth = CT.depth;
+  PSO.pos.x = o.x; PSO.pos.z = o.z;
+  PSB.vx = b.v.x; PSB.vz = b.v.z; PSB.w = b.w.y; PSB.im = 1 / b.m; PSB.iI = 1 / (b.m * (o.hl * o.hl + o.hw * o.hw) / 3 + 0.01);
+  const imp = resolve(c, P, PSO, PSB, nx, nz, px, pz, depth, 0.12, 0.45, 0.8);
+  b.p.x += PSO.pos.x - o.x; b.p.z += PSO.pos.z - o.z; o.x = PSO.pos.x; o.z = PSO.pos.z;
+  if (imp <= 0.05) return;
+  b.v.x = PSB.vx; b.v.z = PSB.vz; b.w.y = PSB.w;
+  // pushed low (bumper height): a tall one tips; a light one is flicked up
+  const ry = 0.55 + cy - b.p.y, k = b.iI * 0.5, jx = nx * IMP.j, jz = nz * IMP.j;
+  b.w.x += ry * jz * k; b.w.z += -ry * jx * k;
+  // a really hard hit on a heavy box (a dumpster, a barrier) goes over it, not just along: it tips over the push
+  if (imp > 10 && b.prop && b.prop.K.mode === 'heavy' && b.p.y < 1.2) { const tk = Math.min(4, (imp - 10) * 0.35) * clamp(2500 / b.m, 0.4, 1.6); b.w.x += nz * tk; b.w.z += -nx * tk; b.v.y += Math.min(2, (imp - 10) * 0.12); }
+  if (b.m < 90 && imp > 3) b.v.y += Math.min(3, imp * 0.15);
+  wake(b);
+  if (imp > 1.2) {
+    const dvC = c.remote ? 0 : IMP.j * P.im;
+    if (dvC > 1.5) { note(c, P, null, dvC, imp, px, pz, nx, nz, 'debris'); if (P.hit && P.hit.kind === 'debris') P.hit.by = b.by; }
+    const D = DS(); if (D) D.impact('car-debris', c, b, px, pz, nx, nz, imp, 0.5 * (b.m * P.S.m / (b.m + P.S.m)) * imp * imp, b.prop ? b.prop.K.mat : 'wood');
+  }
+}
+function bodyVsBody(a, b){
+  const A = a.bb, B = b.bb;
+  if (a.asleep && b.asleep) return;
+  if (A.bot > B.top || B.bot > A.top) return;
+  if (Math.abs(A.x - B.x) > A.R + B.R || Math.abs(A.z - B.z) > A.R + B.R) return;
+  if (!sat(A, B)) return;
+  PSA0.pos.x = A.x; PSA0.pos.z = A.z; PSA.vx = a.v.x; PSA.vz = a.v.z; PSA.w = a.w.y; PSA.im = 1 / a.m; PSA.iI = 1 / (a.m * (A.hl * A.hl + A.hw * A.hw) / 3 + 0.01);
+  PSO.pos.x = B.x; PSO.pos.z = B.z; PSB.vx = b.v.x; PSB.vz = b.v.z; PSB.w = b.w.y; PSB.im = 1 / b.m; PSB.iI = 1 / (b.m * (B.hl * B.hl + B.hw * B.hw) / 3 + 0.01);
+  const imp = resolve(PSA0, PSA, PSO, PSB, CT.nx, CT.nz, CT.px, CT.pz, CT.depth, 0.12, 0.5, 0.7);
+  a.p.x += PSA0.pos.x - A.x; a.p.z += PSA0.pos.z - A.z; A.x = PSA0.pos.x; A.z = PSA0.pos.z;
+  b.p.x += PSO.pos.x - B.x; b.p.z += PSO.pos.z - B.z; B.x = PSO.pos.x; B.z = PSO.pos.z;
+  if (imp <= 0.05) return;
+  a.v.x = PSA.vx; a.v.z = PSA.vz; a.w.y = PSA.w; b.v.x = PSB.vx; b.v.z = PSB.vz; b.w.y = PSB.w;
+  if (imp > 0.6) { wake(a); wake(b); }
+  // the one that was still is now part of the chain
+  if (imp > 2) { if (!b.by && a.by) { b.by = a.by; b.gen = Math.max(b.gen, a.gen + 1); } else if (!a.by && b.by) { a.by = b.by; a.gen = Math.max(a.gen, b.gen + 1); }
+    const D = DS(); if (D) D.impact('debris-debris', a, b, CT.px, CT.pz, CT.nx, CT.nz, imp, 0.5 * (a.m * b.m / (a.m + b.m)) * imp * imp, a.prop ? a.prop.K.mat : 'wood'); }
+}
+// a solid on the move meets the standing street furniture: it breaks what it can (the chain), stops at what it can't
+function bodyVsProps(b){
+  const o = b.bb, sp = Math.hypot(b.v.x, b.v.z);
+  if (sp < 2 || o.bot > 1.4) return;
+  const D = DS(), thr = thrScale(), maxGen = D ? D.CFG.chain.maxGen : 3;
+  const list = propsNear(o.x, o.z, o.R + 0.6);
+  for (let k = 0; k < list.length; k++) {
+    const p = list[k], K = p.K;
+    if (p.state >= 2 || p.gone || p.body === b || K.pass) continue;
+    const hit = K.s === 'c' ? satCircle(o, p.x, p.z, p.r) : sat(o, propBox(p, K)); if (!hit) continue;
+    const nx = CT.nx, nz = CT.nz, vn = b.v.x * nx + b.v.z * nz; if (vn <= 0.5) continue;
+    if (K.mode === 'heavy') { looseHeavy(p, b.by); continue; }
+    const E = 0.5 * b.m * vn * vn, Eb = E1300(K.brk) * thr * (1 - Math.min(0.8, p.dmg * 0.8));
+    if (E >= Eb && b.gen < maxGen && (!D || D.chainOk(b))) {
+      breakProp(p, b.v.x, b.v.z, vn, b.by, CT.px, CT.pz, false, b.gen + 1, E);
+      const take = Math.min(0.6, K.m / (b.m + K.m) * 1.3); b.v.x -= nx * vn * take; b.v.z -= nz * vn * take;
+    } else {
+      b.p.x -= nx * CT.depth; b.p.z -= nz * CT.depth;
+      b.v.x -= nx * vn * 1.25; b.v.z -= nz * vn * 1.25; b.w.y *= 0.7;
+      if (HX.time - p.hitT > 0.3) { p.hitT = HX.time; p.hitBy = null; damageProp(p, E / Math.max(1, E1300(K.brk) * thr), b.by, b.v.x, b.v.z, vn); }
+    }
+  }
+}
+// the city's walls: pushed back out, its way along them kept
+function worldBody(b){
+  if (!HX.boxesNear) return;
+  const o = b.bb, list = HX.boxesNear(o.x, o.z, o.R + 0.5);
+  for (let i = 0; i < list.length; i++) {
+    const w = list[i];
+    if (w.off || w.camOnly || w.soft || w.y1 < o.bot + 0.15 || w.y0 > o.top) continue;
+    WB.x = (w.x0 + w.x1) / 2; WB.z = (w.z0 + w.z1) / 2; WB.hl = (w.z1 - w.z0) / 2; WB.hw = (w.x1 - w.x0) / 2;
+    if (!sat(o, WB)) continue;
+    b.p.x -= CT.nx * CT.depth; b.p.z -= CT.nz * CT.depth; o.x -= CT.nx * CT.depth; o.z -= CT.nz * CT.depth;
+    const vn = b.v.x * CT.nx + b.v.z * CT.nz;
+    if (vn > 0) {
+      b.v.x -= CT.nx * vn * 1.2; b.v.z -= CT.nz * vn * 1.2; b.w.y *= 0.6;
+      const D = DS(); if (D && vn > 3) D.impact('debris-wall', b, w, CT.px, CT.pz, CT.nx, CT.nz, vn, 0.5 * b.m * vn * vn, b.prop ? b.prop.K.mat : 'wood');
+    }
+  }
+}
+// cosmetic and light bodies (car parts, cones, crates): a circle kept out of the walls
+function bodyWorldCircle(b){
+  if (!HX.boxesNear) return;
+  const r = Math.min(0.6, Math.max(0.12, b.r * 0.5)), list = HX.boxesNear(b.p.x, b.p.z, r + 0.2);
+  for (let i = 0; i < list.length; i++) {
+    const w = list[i];
+    if (w.off || w.camOnly || w.soft || b.p.y > w.y1 + r || b.p.y < w.y0 - r) continue;
+    const cx = clamp(b.p.x, w.x0, w.x1), cz = clamp(b.p.z, w.z0, w.z1), dx = b.p.x - cx, dz = b.p.z - cz, d2 = dx * dx + dz * dz;
+    if (d2 >= r * r) continue;
+    let nx, nz, pen;
+    if (d2 > 1e-8) { const d = Math.sqrt(d2); nx = dx / d; nz = dz / d; pen = r - d; }
+    else {
+      const l = b.p.x - w.x0, rt = w.x1 - b.p.x, t = b.p.z - w.z0, bt = w.z1 - b.p.z, m = Math.min(l, rt, t, bt);
+      if (m === l) { nx = -1; nz = 0; pen = l + r; } else if (m === rt) { nx = 1; nz = 0; pen = rt + r; } else if (m === t) { nx = 0; nz = -1; pen = t + r; } else { nx = 0; nz = 1; pen = bt + r; }
+    }
+    b.p.x += nx * pen; b.p.z += nz * pen;
+    const vn = b.v.x * nx + b.v.z * nz; if (vn < 0) { b.v.x -= nx * vn * 1.3; b.v.z -= nz * vn * 1.3; }
+    b.asleep = false;
+  }
+}
+// at rest: a box the drivers see (traffic's look ahead, the police's probe); moving again: gone from the colliders
+function softBox(b){
+  if (!b.asleep) { if (b.soft) unSoft(b); return; }
+  if (b.soft || !HX.addBox) return;
+  const o = b.bb; if (o.top < 0.3 || o.hl + o.hw < 0.6) return;
+  const ex = Math.abs(o.fx) * o.hl + Math.abs(o.rx) * o.hw, ez = Math.abs(o.fz) * o.hl + Math.abs(o.rz) * o.hw;
+  b.soft = HX.addBox(o.x - ex, o.x + ex, o.z - ez, o.z + ez, Math.max(0.45, o.top), Math.max(0, o.bot)); b.soft.soft = true; b.soft.debris = true;
+  if (b.prop) saveProp(b.prop);
+}
+function unSoft(b){ if (b.soft) { if (HX.removeBox) HX.removeBox(b.soft); b.soft = null; } }
+function solids(dt){
+  if (!SOL.length) return;
+  const cars = HX.cars;
+  for (let i = SOL.length - 1; i >= 0; i--) {
+    const b = SOL[i];
+    if (!b.asleep) { integrateBody(b, dt); bodyBox(b); worldBody(b); }
+  }
+  for (let i = 0; i < cars.length; i++) { const c = cars[i]; if (c.air || c.carried || !c.ph || (c.pos.y || 0) < -0.5) continue; for (let k = 0; k < SOL.length; k++) carVsBody(c, c.ph, SOL[k]); }
+  for (let i = 0; i < SOL.length; i++) for (let j = i + 1; j < SOL.length; j++) bodyVsBody(SOL[i], SOL[j]);
+  for (let i = 0; i < SOL.length; i++) if (!SOL[i].asleep) bodyVsProps(SOL[i]);
+  for (let i = 0; i < SOL.length; i++) softBox(SOL[i]);
+}
+// budgets: cosmetic and light bodies go oldest first; solids have their own (they're in the way, they don't just
+// vanish): over it, the one furthest from everybody (60 m at least) goes, remembered where it lay
+function trimBodies(){
+  const D = DS(), cap = D ? D.q('parts') : 140;
+  let n = 0; for (let i = 0; i < BODIES.length; i++) { const b = BODIES[i]; if (!b.solid && b.kind !== 'chunk') n++; }
+  for (let i = 0; i < BODIES.length && n > cap;) { const b = BODIES[i]; if (!b.solid && b.kind !== 'chunk') { dropBody(b); n--; if (D) D.stats.trimmed++; } else i++; }
+}
+function trimSolids(){
+  const D = DS(), cap = D ? D.CFG.budget.solids : 48;
+  while (SOL.length > cap) {
+    let worst = null, wd = -1;
+    for (const b of SOL) { const d = nearestPlayerD(b.p.x, b.p.z); if (d > wd) { wd = d; worst = b; } }
+    if (!worst || wd < 60) break;
+    if (worst.prop) { const p = worst.prop; saveProp(p); p.body = null; worst.prop = null; p.state = 3; propMatrix(p); }
+    dropBody(worst); if (D) D.stats.trimmedSolid++;
+  }
+}
+// an explosion (js/chaos.js) throws the debris round it about too
+function blast(x, z, r, k){
+  for (const b of BODIES) {
+    const dx = b.p.x - x, dz = b.p.z - z, d = Math.hypot(dx, dz); if (d > r || d < 1e-3) continue;
+    const f = (1 - d / r) * k * Math.min(1.2, 400 / Math.max(20, b.m));
+    b.v.x += dx / d * f; b.v.z += dz / d * f; b.v.y += f * 0.6; b.w.x += rnd(-2, 2) * f * 0.2; b.w.z += rnd(-2, 2) * f * 0.2; wake(b);
+  }
 }
 
 // ================================================================ effects
@@ -1139,26 +1355,55 @@ function hornKey(e){
 }
 
 // ================================================================ street props
-// kinds: shape c (circle r) or b (box hl x hw, turned by yaw); h height; m kg; brk: the speed (m/s) it gives at;
-// snap: bend-kinds break off above this; mode: bend | topple | burst | fly | splinter | shatter; slow: extra
-// share of the car's speed it takes; snd: the sound it makes; foot: a smaller box for people on foot
+// kinds: shape c (circle r) or b (box hl x hw, turned by yaw); h height; m kg; brk: the speed (m/s) a 1300 kg car
+// breaks it at (an energy really: 0.5 x 1300 x brk^2, so a bus does it at a crawl and a scooter hardly ever);
+// snap: bend-kinds break off above this; mode: bend | topple | burst | fly | splinter | shatter | tree | heavy |
+// stage | stack | squash; slow: extra share of the car's speed it takes; mat: its material (js/destruct.js: sound,
+// bits, dust); cat: A light and movable, B fragile, C heavy and movable, D structures (see DESTRUCTION.md);
+// foot: a smaller box for people on foot; seg: a fence-like kind laid as segments this long; pass: cars go through
+// (bushes); solid: once loose it is an obstacle cars hit (and the drivers see); tint: instances may be tinted
 const PK = {
-  stopSign:   { s: 'c', r: 0.14, h: 2.65, m: 18, brk: 2.5, snap: 11, mode: 'bend', snd: 'metal', chunks: [0xd8342a, 0x9aa0a8] },
-  streetSign: { s: 'c', r: 0.14, h: 3.15, m: 22, brk: 2.5, snap: 12, mode: 'bend', snd: 'metal', chunks: [0x2f7a4a, 0x9aa0a8] },
-  lamp:       { s: 'c', r: 0.22, h: 5.6, m: 160, brk: 6, mode: 'topple', snd: 'metal', slow: 0.22, chunks: [0x2e4a3c] },
-  hydrant:    { s: 'c', r: 0.26, h: 0.75, m: 90, brk: 5, mode: 'burst', snd: 'metal', slow: 0.15, chunks: [0xd8342a] },
-  meter:      { s: 'c', r: 0.12, h: 1.45, m: 20, brk: 2, mode: 'fly', snd: 'metal', chunks: [0x55606e] },
-  bin:        { s: 'c', r: 0.32, h: 1.0, m: 14, brk: 1.2, mode: 'fly', snd: 'plastic', bits: [0x7a5a3a, 0xf4f1ea, 0x6aa84a, 0xd8c8a0] },
-  newsBox:    { s: 'b', hl: 0.23, hw: 0.26, h: 1.05, m: 30, brk: 2, mode: 'fly', snd: 'metal', bits: [0xf4f1ea, 0xe8e4dc, 0xffffff] },
-  bench:      { s: 'b', hl: 0.32, hw: 0.92, h: 0.9, m: 40, brk: 2.5, mode: 'splinter', snd: 'wood', chunks: [0xb07a46, 0xa06a3a, 0x2a2c30] },
-  mailbox:    { s: 'b', hl: 0.28, hw: 0.28, h: 1.25, m: 45, brk: 3, mode: 'fly', snd: 'metal', bits: [0xf4f1ea, 0xf6e8c8, 0xffffff] },
-  cone:       { s: 'c', r: 0.22, h: 0.7, m: 3, brk: 0.3, mode: 'fly', snd: 'plastic', light: true },
-  barrier:    { s: 'b', hl: 0.22, hw: 0.82, h: 1.05, m: 20, brk: 1.5, mode: 'fly', snd: 'wood', chunks: [0xd8342a, 0xf4f4f0] },
-  busStop:    { s: 'b', hl: 0.72, hw: 1.65, h: 2.55, m: 220, brk: 7, mode: 'shatter', snd: 'glass', slow: 0.28, foot: { hl: 0.06, hw: 1.62, oz: -0.66 }, chunks: [0x55585f, 0x9ec8dc, 0xb07a46] },
-  fence:      { s: 'b', hl: 0.08, hw: 1.0, h: 1.0, m: 25, brk: 2, mode: 'splinter', snd: 'wood', chunks: [0xf2efe4, 0xe4e0d4] },
-  sapling:    { s: 'c', r: 0.14, h: 3.2, m: 25, brk: 3, snap: 13, mode: 'bend', snd: 'wood', chunks: [0x7a5230, 0x5aa84a] }
+  stopSign:   { s: 'c', r: 0.14, h: 2.65, m: 18, brk: 2.5, snap: 11, mode: 'bend', snd: 'metal', mat: 'metal', cat: 'B', chunks: [0xd8342a, 0x9aa0a8] },
+  streetSign: { s: 'c', r: 0.14, h: 3.15, m: 22, brk: 2.5, snap: 12, mode: 'bend', snd: 'metal', mat: 'metal', cat: 'B', chunks: [0x2f7a4a, 0x9aa0a8] },
+  lamp:       { s: 'c', r: 0.22, h: 5.6, m: 160, brk: 6, mode: 'topple', snd: 'metal', mat: 'metal', cat: 'D', slow: 0.22, solid: true, chunks: [0x2e4a3c] },
+  hydrant:    { s: 'c', r: 0.26, h: 0.75, m: 90, brk: 5, mode: 'burst', snd: 'metal', mat: 'metal', cat: 'B', slow: 0.15, chunks: [0xd8342a] },
+  meter:      { s: 'c', r: 0.12, h: 1.45, m: 20, brk: 2, mode: 'fly', snd: 'metal', mat: 'metal', cat: 'A', chunks: [0x55606e] },
+  bin:        { s: 'c', r: 0.32, h: 1.0, m: 14, brk: 1.2, mode: 'fly', snd: 'plastic', mat: 'plastic', cat: 'A', bits: [0x7a5a3a, 0xf4f1ea, 0x6aa84a, 0xd8c8a0] },
+  newsBox:    { s: 'b', hl: 0.23, hw: 0.26, h: 1.05, m: 30, brk: 2, mode: 'fly', snd: 'metal', mat: 'metal', cat: 'A', bits: [0xf4f1ea, 0xe8e4dc, 0xffffff] },
+  bench:      { s: 'b', hl: 0.32, hw: 0.92, h: 0.9, m: 40, brk: 2.5, mode: 'splinter', snd: 'wood', mat: 'wood', cat: 'B', chunks: [0xb07a46, 0xa06a3a, 0x2a2c30] },
+  mailbox:    { s: 'b', hl: 0.28, hw: 0.28, h: 1.25, m: 45, brk: 3, mode: 'fly', snd: 'metal', mat: 'metal', cat: 'B', bits: [0xf4f1ea, 0xf6e8c8, 0xffffff] },
+  cone:       { s: 'c', r: 0.22, h: 0.7, m: 3, brk: 0.3, mode: 'fly', snd: 'plastic', mat: 'plastic', cat: 'A', light: true },
+  barrier:    { s: 'b', hl: 0.22, hw: 0.82, h: 1.05, m: 20, brk: 1.5, mode: 'fly', snd: 'wood', mat: 'plastic', cat: 'A', chunks: [0xd8342a, 0xf4f4f0] },
+  // the bus shelter goes in two steps: its glass, then the frame and roof (a roof that lands is in the way)
+  busStop:    { s: 'b', hl: 0.72, hw: 1.65, h: 2.55, m: 220, brk: 7, mode: 'stage', snd: 'glass', mat: 'glass', cat: 'D', slow: 0.28, foot: { hl: 0.06, hw: 1.62, oz: -0.66 }, chunks: [0x55585f, 0x9ec8dc, 0xb07a46], stages: 2 },
+  fence:      { s: 'b', hl: 0.08, hw: 1.0, h: 1.0, m: 25, brk: 2, mode: 'splinter', snd: 'wood', mat: 'wood', cat: 'B', seg: 2, chunks: [0xf2efe4, 0xe4e0d4] },
+  sapling:    { s: 'c', r: 0.14, h: 3.2, m: 25, brk: 3, snap: 13, mode: 'bend', snd: 'wood', mat: 'veg', cat: 'B', chunks: [0x7a5230, 0x5aa84a] },
+  // ---- vegetation: a bush is no obstacle at all; trees stop a light car and give way to a heavy one (a big enough
+  // hit, or a few smaller ones, fells them: they fall the way they were pushed and lie there, in the way)
+  bush:       { s: 'c', r: 0.75, h: 1.1, m: 30, brk: 1.0, mode: 'squash', snd: 'leaves', mat: 'veg', cat: 'A', pass: true, tint: true },
+  tree:       { s: 'c', r: 0.3, h: 6.5, m: 650, brk: 14, mode: 'tree', snd: 'wood', mat: 'veg', cat: 'D', solid: true, tint: true, rooted: true, chunks: [0x6a4a2e, 0x5fa843] },
+  pine:       { s: 'c', r: 0.32, h: 7.6, m: 700, brk: 16, mode: 'tree', snd: 'wood', mat: 'veg', cat: 'D', solid: true, tint: true, rooted: true, chunks: [0x5a3e26, 0x2f5a30] },
+  // ---- heavy and movable: they slide, turn and tip; a light car bounces off them
+  dumpster:   { s: 'b', hl: 0.78, hw: 1.03, h: 1.3, m: 420, brk: 99, mode: 'heavy', snd: 'metal', mat: 'metal', cat: 'C', solid: true },
+  jersey:     { s: 'b', hl: 0.3, hw: 1.5, h: 0.85, m: 950, brk: 99, mode: 'heavy', snd: 'concrete', mat: 'concrete', cat: 'C', solid: true, chunks: [0xcac5bb, 0xb8b3a8] },
+  planter:    { s: 'c', r: 0.62, h: 0.75, m: 700, brk: 99, mode: 'heavy', snd: 'concrete', mat: 'concrete', cat: 'C', solid: true, chunks: [0xbdb8ad, 0x6a4a30] },
+  barrel:     { s: 'c', r: 0.3, h: 0.92, m: 45, brk: 1.6, mode: 'fly', snd: 'metal', mat: 'metal', cat: 'A' },
+  // a red drum: knocked hard it catches, hisses for a second and goes up (js/destruct.js; bounded chain)
+  redBarrel:  { s: 'c', r: 0.3, h: 0.92, m: 45, brk: 1.6, mode: 'fly', snd: 'metal', mat: 'metal', cat: 'A', explode: true },
+  // ---- wood and cardboard: crates come apart in crates, then planks; cardboard tumbles
+  crate:      { s: 'b', hl: 0.46, hw: 0.46, h: 0.92, m: 35, brk: 3.5, mode: 'splinter', snd: 'wood', mat: 'wood', cat: 'B', chunks: [0xb98a4e, 0x8a6236] },
+  crates:     { s: 'b', hl: 0.48, hw: 0.95, h: 1.85, m: 105, brk: 1.6, mode: 'stack', snd: 'wood', mat: 'wood', cat: 'B', piece: 'crate', chunks: [0xb98a4e, 0x8a6236] },
+  boxes:      { s: 'b', hl: 0.34, hw: 0.62, h: 0.95, m: 9, brk: 0.4, mode: 'stack', snd: 'cardboard', mat: 'cardboard', cat: 'A', piece: 'carton', chunks: [0xc89a62, 0xe8d8b8] },
+  stall:      { s: 'b', hl: 0.62, hw: 1.42, h: 2.45, m: 120, brk: 4, mode: 'splinter', snd: 'wood', mat: 'wood', cat: 'D', slow: 0.12, chunks: [0xb07a46, 0xd8342a, 0xf4f1ea], bits: [0xf28a1c, 0xd8342a, 0x7ac043, 0xf2d04a] },
+  rail:       { s: 'b', hl: 0.08, hw: 1.2, h: 1.1, m: 30, brk: 2.4, mode: 'splinter', snd: 'wood', mat: 'wood', cat: 'B', seg: 2.4, chunks: [0x8a6a48, 0x6a5038] },
+  chainlink:  { s: 'b', hl: 0.06, hw: 1.25, h: 1.9, m: 40, brk: 2.5, snap: 9, mode: 'bend', snd: 'metal', mat: 'metal', cat: 'B', seg: 2.5, chunks: [0x8a9096, 0xa8b0b8] },
+  // ---- structures: a billboard leans, then comes down; a shed loses its front, then folds
+  billboard:  { s: 'b', hl: 0.22, hw: 2.2, h: 6.3, m: 900, brk: 8, mode: 'stage', snd: 'wood', mat: 'wood', cat: 'D', solid: true, slow: 0.2, chunks: [0x6a5a48, 0xe8e4dc], stages: 2 },
+  shed:       { s: 'b', hl: 1.42, hw: 1.82, h: 2.7, m: 600, brk: 7.5, mode: 'stage', snd: 'wood', mat: 'wood', cat: 'D', slow: 0.3, chunks: [0x9a6a3a, 0x8a5a30, 0x5a4a44], stages: 2 }
 };
-const PROPS = [];                 // every prop (fence segments one by one)
+const PROPS = [];                 // every prop still in the world (fence segments one by one)
+const KEYS = new Map();           // stable key (kind@x,z on a quarter-metre grid) -> prop: the same on every page and every rebuild
+const SWAY = new Set();           // props swaying back after a knock
 const PGRID = new Map(), PCELL = 8;
 const KM = {};                    // kind -> { mesh, list, cap, dirty, geo, cy }
 let PMAT = null, PATLAS = null;
@@ -1181,23 +1426,73 @@ function propsNear(x, z, r){
 function addProp(kind, x, z, yaw, opts){
   const K = PK[kind]; if (!K) { console.warn('HX.props: unknown kind ' + kind); return null; }
   yaw = yaw || 0; opts = opts || {};
-  if (kind === 'fence') {
-    const len = Math.max(0.5, +opts.len || 2), n = Math.max(1, Math.round(len / 2)), seg = len / n, cs = Math.cos(yaw), sn = Math.sin(yaw);
+  if (K.seg) {
+    const len = Math.max(0.5, +opts.len || K.seg), n = Math.max(1, Math.round(len / K.seg)), seg = len / n, cs = Math.cos(yaw), sn = Math.sin(yaw);
     const h = { kind, x, z, yaw, segs: [], broken: false, onBreak: null, onRepair: null };
-    for (let i = 0; i < n; i++) { const o = (i + 0.5) * seg - len / 2; const p = newProp(kind, K, x + cs * o, z - sn * o, yaw, seg / 2); p.parent = h; h.segs.push(p); }
+    for (let i = 0; i < n; i++) { const o = (i + 0.5) * seg - len / 2; const p = newProp(kind, K, x + cs * o, z - sn * o, yaw, seg / 2, opts); p.parent = h; h.segs.push(p); }
     return h;
   }
-  return newProp(kind, K, x, z, yaw, 0);
+  return newProp(kind, K, x, z, yaw, 0, opts);
 }
-function newProp(kind, K, x, z, yaw, segHalf){
-  const p = { id: PROPS.length, kind, K, x, z, yaw, cs: Math.cos(yaw), sn: Math.sin(yaw), sx: segHalf ? segHalf : 1, state: 0, broken: false,
-    hl: K.hl || 0, hw: segHalf ? segHalf : K.hw || 0, r: K.r || 0, rad: K.s === 'c' ? K.r : Math.hypot(K.hl, segHalf || K.hw), ii: -1,
-    bend: 0, bendT: 0, bax: 0, baz: 0, body: null, brokeT: 0, onBreak: null, onRepair: null, parent: null, st: 0 };
-  PROPS.push(p); pgridAdd(p);
+// opts: s (a uniform scale: trees), tint (a colour the instance is multiplied by: trees, bushes)
+function newProp(kind, K, x, z, yaw, segHalf, opts){
+  opts = opts || {};
+  const sc = +opts.s > 0 ? +opts.s : 1;
+  const p = { id: 0, kind, K, lk: kind, x, z, yaw, cs: Math.cos(yaw), sn: Math.sin(yaw), sx: segHalf ? segHalf / (K.seg / 2) : 1, sc, tint: opts.tint || 0, state: 0, broken: false,
+    hl: (K.hl || 0) * sc, hw: segHalf ? segHalf : (K.hw || 0) * sc, r: (K.r || 0) * sc, rad: K.s === 'c' ? K.r * sc : Math.hypot((K.hl || 0) * sc, segHalf || (K.hw || 0) * sc), ii: -1,
+    bend: 0, bendT: 0, bax: 0, baz: 0, body: null, brokeT: 0, onBreak: null, onRepair: null, parent: null, st: 0,
+    dmg: 0, hitT: -9, hitBy: null, squash: 0, gen: 0, sway: 0, swayT: 0, key: '', pi: -1 };
+  // a key from where it stands: the same prop on every page, and again when its chunk is rebuilt
+  let key = kind + '@' + Math.round(x * 4) + ',' + Math.round(z * 4);
+  if (KEYS.has(key)) { let n = 2; while (KEYS.has(key + '#' + n)) n++; key += '#' + n; }
+  p.key = key; KEYS.set(key, p);
+  // (id: its index when made; the classic world never removes props, so there it stays its index in the list)
+  p.id = p.pi = PROPS.length; PROPS.push(p); pgridAdd(p);
   const km = kmOf(kind); p.ii = km.list.length; km.list.push(p); km.dirty = true;
+  // what the run remembers about it (broken, leaning, pushed somewhere else: js/destruct.js)
+  const D = DS(); if (D && D.recordOf) { const R = D.recordOf(key); if (R) { try { applyRecord(p, R); } catch (e) { console.warn('prop record', e); } } }
   return p;
 }
-function kmOf(kind){ return KM[kind] || (KM[kind] = { mesh: null, list: [], cap: 0, dirty: false, geo: null, cy: 0, pts: null }); }
+function kmOf(lk){
+  if (KM[lk]) return KM[lk];
+  const base = PK[lk.split('~')[0]] || {};
+  return (KM[lk] = { mesh: null, list: [], cap: 0, dirty: false, geo: null, cy: 0, pts: null, tint: !!base.tint });
+}
+// a prop changes its look (a bus shelter without its glass, a shed without its front): it moves to that look's mesh
+function setLook(p, lk){
+  if (p.lk === lk) return;
+  const km = KM[p.lk];
+  if (km && p.ii >= 0) { const last = km.list[km.list.length - 1]; if (last !== p) { km.list[p.ii] = last; last.ii = p.ii; } km.list.pop(); km.dirty = true; }
+  p.lk = lk;
+  const k2 = kmOf(lk); p.ii = k2.list.length; k2.list.push(p); k2.dirty = true;
+}
+// the run's record of a prop, put back when its chunk is built again
+function applyRecord(p, R){
+  if (R.lk && R.lk !== p.lk) setLook(p, R.lk);
+  p.dmg = R.dmg || 0;
+  if (R.st <= 1 && R.bend) { p.bend = p.bendT = R.bend; p.bax = R.bax || 0; p.baz = R.baz || 0; }
+  if (R.st === 1) { p.state = 1; p.broken = false; p.bend = p.bendT = R.bend || 0; p.bax = R.bax || 0; p.baz = R.baz || 0; if (R.sq) p.squash = R.sq; return; }
+  if (R.st >= 2) {
+    p.broken = true; p.brokeT = HX.time;
+    if (p.parent) p.parent.broken = true;
+    if (R.pose && p.K.solid) {
+      // where it came to rest (a felled tree, a shoved dumpster): a body again, asleep, in the drivers' way again
+      const b = propBody(p, 0, 0); if (!b) { p.state = 3; return; }
+      b.p.set(R.pose[0], R.pose[1], R.pose[2]); b.q.set(R.pose[3], R.pose[4], R.pose[5], R.pose[6]).normalize();
+      b.asleep = true; b.v.set(0, 0, 0); b.w.set(0, 0, 0); p.state = 2;
+      return;
+    }
+    p.state = R.ruin ? 2 : 3; p.ruin = !!R.ruin;
+    if (R.sq) p.squash = R.sq;
+  }
+}
+function saveProp(p, extra){
+  const D = DS(); if (!D || !D.save || !p.key) return;
+  const b = p.body;
+  const pose = b && p.K.solid ? [r2(b.p.x), r2(b.p.y), r2(b.p.z), r4(b.q.x), r4(b.q.y), r4(b.q.z), r4(b.q.w)] : null;
+  D.save(p.key, Object.assign({ st: p.state, lk: p.lk, dmg: r2(p.dmg), bend: r4(p.bendT || p.bend), bax: p.bax, baz: p.baz, ruin: !!p.ruin, sq: p.squash || 0, pose, kind: p.kind, x: r2(p.x), z: r2(p.z) }, extra || {}));
+}
+const r2 = (v) => Math.round(v * 100) / 100, r4 = (v) => Math.round(v * 1e4) / 1e4;
 const PSET = { all: () => PROPS };
 // take a prop away for good (js/endless.js: its chunk is thrown away): out of the grid, out of its kind's instances
 function removeProp(h){
@@ -1206,9 +1501,13 @@ function removeProp(h){
     p.gone = true; p.state = 3;
     const r = p.rad, i0 = Math.floor((p.x - r) / PCELL), i1 = Math.floor((p.x + r) / PCELL), j0 = Math.floor((p.z - r) / PCELL), j1 = Math.floor((p.z + r) / PCELL);
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const k = pkey(i, j), l = PGRID.get(k); if (!l) continue; const q = l.indexOf(p); if (q >= 0) l.splice(q, 1); if (!l.length) PGRID.delete(k); }
-    const km = KM[p.kind];
+    const km = KM[p.lk];
     if (km && p.ii >= 0) { const last = km.list[km.list.length - 1]; if (last !== p) { km.list[p.ii] = last; last.ii = p.ii; } km.list.pop(); p.ii = -1; km.dirty = true; }
-    if (p.body) { const b = p.body; p.body = null; b.prop = null; const i = BODIES.indexOf(b); if (i >= 0) BODIES.splice(i, 1); }
+    // a solid one lying somewhere else is remembered there (the chunk may come back)
+    if (p.body) { if (p.K.solid) saveProp(p); const b = p.body; p.body = null; b.prop = null; dropBody(b); }
+    if (KEYS.get(p.key) === p) KEYS.delete(p.key);
+    if (p.pi >= 0 && PROPS[p.pi] === p) { const last = PROPS[PROPS.length - 1]; PROPS[p.pi] = last; last.pi = p.pi; PROPS.pop(); p.pi = -1; }
+    SWAY.delete(p);
   }
 }
 // ---- the props' look: one merged, vertex-coloured geometry per kind, one InstancedMesh per kind
@@ -1239,6 +1538,15 @@ function propAtlas(){
   // BUS sign (256,128)-(384,256)
   x.fillStyle = '#f4f4f0'; x.fillRect(256, 128, 128, 128); x.fillStyle = '#2f8f5a'; x.beginPath(); x.arc(320, 192, 58, 0, Math.PI * 2); x.fill();
   x.fillStyle = '#f4f4f0'; x.font = 'bold 40px system-ui, sans-serif'; x.fillText('BUS', 320, 194);
+  // a billboard poster (384,128)-(512,256), drawn half as wide as it reads (the board is 2.2 times wider than tall)
+  x.save(); x.beginPath(); x.rect(384, 128, 128, 128); x.clip();
+  const gr = x.createLinearGradient(0, 128, 0, 256); gr.addColorStop(0, '#2f8fd8'); gr.addColorStop(1, '#bfe6ff'); x.fillStyle = gr; x.fillRect(384, 128, 128, 128);
+  x.translate(384, 0); x.scale(0.46, 1);
+  x.fillStyle = '#f2d04a'; x.beginPath(); x.arc(56, 192, 34, 0, Math.PI * 2); x.fill();
+  x.fillStyle = '#7a4a1a'; x.beginPath(); x.ellipse(56, 200, 22, 26, 0, 0, Math.PI * 2); x.fill(); x.fillStyle = '#5a3412'; x.fillRect(36, 172, 40, 10);
+  x.fillStyle = '#ffffff'; x.font = 'bold 40px system-ui, sans-serif'; x.textAlign = 'left'; x.fillText('NUTCO', 104, 170);
+  x.font = 'bold 24px system-ui, sans-serif'; x.fillText('INSURANCE', 106, 204); x.font = 'italic 19px system-ui, sans-serif'; x.fillStyle = '#123a5a'; x.fillText('Crashed? We cover nuts.', 104, 238);
+  x.restore();
   const t = new T.CanvasTexture(c); t.encoding = T.sRGBEncoding; t.anisotropy = 4;
   return (PATLAS = t);
 }
@@ -1252,10 +1560,12 @@ function pgeo(parts){
   const C = new T.Color(); let o = 0;
   for (const [g, hex, uv] of list) {
     const c = g.attributes.position.count; pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3);
-    C.setHex(hex).convertSRGBToLinear();
+    if (hex !== null) C.setHex(hex).convertSRGBToLinear();
+    const GC = hex === null && g.attributes.color ? g.attributes.color.array : null;
     const U = g.attributes.uv ? g.attributes.uv.array : null, r = uv || WHITE;
     for (let i = 0; i < c; i++) {
-      col[(o + i) * 3] = C.r; col[(o + i) * 3 + 1] = C.g; col[(o + i) * 3 + 2] = C.b;
+      if (GC) { col[(o + i) * 3] = GC[i * 3]; col[(o + i) * 3 + 1] = GC[i * 3 + 1]; col[(o + i) * 3 + 2] = GC[i * 3 + 2]; }
+      else { col[(o + i) * 3] = C.r; col[(o + i) * 3 + 1] = C.g; col[(o + i) * 3 + 2] = C.b; }
       const u = uv && U ? U[i * 2] : 0.5, v = uv && U ? U[i * 2 + 1] : 0.5;
       uvs[(o + i) * 2] = r[0] + u * (r[2] - r[0]); uvs[(o + i) * 2 + 1] = r[1] + v * (r[3] - r[1]);
     }
@@ -1361,6 +1671,115 @@ function propGeo(kind){
     add(P_(new T.IcosahedronGeometry(0.5, 0), 0.25, 2.8, 0.1), 0x6cba54);
     add(P_(new T.IcosahedronGeometry(0.45, 0), -0.3, 2.1, -0.15), 0x4f9a42);
     for (let i = 0; i < 3; i++) { const a = i * TAU / 3; add(P_(Bx(0.035, 0.7, 0.035), Math.cos(a) * 0.22, 0.35, Math.sin(a) * 0.22, 0, 0, 0), 0xa88a5a); }
+  } else if (kind === 'bush') {
+    add(P_(new T.IcosahedronGeometry(0.78, 0), 0, 0.62, 0), 0x4f8a3a);
+    add(P_(new T.IcosahedronGeometry(0.58, 0), 0.45, 0.78, 0.22), 0x5a9a42);
+    add(P_(new T.IcosahedronGeometry(0.5, 0), -0.4, 0.5, -0.25), 0x467a34);
+  } else if (kind === 'tree') {
+    // (each tree is tinted a little differently by its instance colour)
+    add(P_(Bx(0.36, 2.3, 0.36), 0, 1.15, 0), 0x6a4a2e);
+    add(P_(Bx(0.12, 0.9, 0.12), 0.32, 2.0, 0.1, 0, 0, -0.7), 0x6a4a2e);
+    add(P_(new T.IcosahedronGeometry(2.0, 0), 0, 3.5, 0), 0x5fa843);
+    add(P_(new T.IcosahedronGeometry(1.35, 0), 0.7, 4.65, -0.4), 0x6ab04a);
+    add(P_(new T.IcosahedronGeometry(1.1, 0), -0.8, 4.2, 0.6), 0x4f9a3a);
+  } else if (kind === 'pine') {
+    add(P_(Bx(0.3, 2.0, 0.3), 0, 1.0, 0), 0x5a3e26);
+    for (let k = 0; k < 3; k++) { const y = 1.6 + k * 1.5, r = 2.1 - k * 0.55; add(P_(new T.ConeGeometry(r, 2.4, 7), 0, y + 1.2, 0), k % 2 ? 0x3a6a38 : 0x2f5a30); }
+  } else if (kind === 'dumpster') {
+    add(P_(Bx(2.0, 1.02, 1.46), 0, 0.66, 0), 0x2f7a52);
+    add(P_(Bx(2.08, 0.1, 1.54), 0, 1.2, 0), 0x245e40);
+    for (const s of [-1, 1]) add(P_(Bx(0.98, 0.06, 1.56), s * 0.5, 1.28, 0.02, 0.06), 0x1f5238);
+    for (const s of [-1, 1]) for (const t of [-1, 1]) add(P_(Cy(0.09, 0.09, 0.08, 8), s * 0.82, 0.1, t * 0.56, 0, 0, Math.PI / 2), 0x1c1e22);
+    for (const s of [-1, 1]) add(P_(Bx(0.08, 0.08, 1.5), s * 1.04, 0.95, 0), 0x55585f);
+    add(P_(Bx(0.9, 0.22, 0.02), 0, 0.72, 0.74), 0xf2efe6);
+  } else if (kind === 'jersey') {
+    const sh = new T.Shape(); [[-0.3, 0], [0.3, 0], [0.3, 0.08], [0.13, 0.32], [0.1, 0.84], [-0.1, 0.84], [-0.13, 0.32], [-0.3, 0.08]].forEach(([u, v], i) => (i ? sh.lineTo(u, v) : sh.moveTo(u, v)));
+    add(new T.ExtrudeGeometry(sh, { depth: 2.98, bevelEnabled: false }).translate(0, 0, -1.49).rotateY(Math.PI / 2), 0xcac5bb);
+    for (let i = 0; i < 5; i++) for (const s of [-1, 1]) add(P_(Bx(0.28, 0.12, 0.02), -1.2 + i * 0.6, 0.62, s * 0.115, 0, 0, 0), i % 2 ? 0xf4f4f0 : 0xd8342a);
+  } else if (kind === 'planter') {
+    add(P_(Cy(0.62, 0.52, 0.62, 12), 0, 0.31, 0), 0xbdb8ad);
+    add(P_(Cy(0.55, 0.55, 0.04, 12), 0, 0.6, 0), 0x6a4a30);
+    add(P_(new T.IcosahedronGeometry(0.42, 0), 0.1, 0.9, 0), 0x4f8a3a);
+    add(P_(new T.IcosahedronGeometry(0.3, 0), -0.25, 0.8, 0.15), 0x5fa043);
+  } else if (kind === 'barrel' || kind === 'redBarrel') {
+    const red = kind === 'redBarrel';
+    add(P_(Cy(0.3, 0.3, 0.9, 12), 0, 0.45, 0), red ? 0xd8342a : 0x3a6ab0);
+    for (const y of [0.3, 0.62]) add(P_(Cy(0.31, 0.31, 0.04, 12), 0, y, 0), red ? 0x8a1a14 : 0x2a4a80);
+    add(P_(Cy(0.29, 0.29, 0.02, 12), 0, 0.91, 0), red ? 0x9a2a24 : 0x2f5a90);
+    if (red) { add(P_(Bx(0.26, 0.2, 0.02), 0, 0.47, 0.3), 0xf2d04a); add(P_(new T.ConeGeometry(0.07, 0.12, 3), 0, 0.47, 0.312, Math.PI / 2, 0, Math.PI), 0x1c1e22); }
+  } else if (kind === 'crate') {
+    add(P_(Bx(0.88, 0.88, 0.88), 0, 0.44, 0), 0xb98a4e);
+    for (const s of [-1, 1]) for (const t of [-1, 1]) add(P_(Bx(0.1, 0.9, 0.1), s * 0.41, 0.45, t * 0.41), 0x8a6236);
+    for (const y of [0.05, 0.85]) for (const s of [-1, 1]) { add(P_(Bx(0.9, 0.1, 0.1), 0, y, s * 0.41), 0x8a6236); add(P_(Bx(0.1, 0.1, 0.9), s * 0.41, y, 0), 0x8a6236); }
+    for (const s of [-1, 1]) add(P_(Bx(0.02, 0.1, 1.1), 0, 0.45, s * 0.445, 0, Math.PI / 2, 0.78), 0x9a7040);
+  } else if (kind === 'crates') {
+    for (const [x, y, ry] of [[-0.47, 0, 0.04], [0.47, 0, -0.05], [0.05, 0.92, 0.28]]) {
+      const g = propGeo('crate'); g.rotateY(ry); g.translate(x, y, 0);
+      add(g, null);
+    }
+  } else if (kind === 'carton') {
+    add(P_(Bx(0.56, 0.44, 0.48), 0, 0.22, 0), 0xc89a62);
+    add(P_(Bx(0.58, 0.02, 0.1), 0, 0.445, 0), 0xe8d8b8);
+    add(P_(Bx(0.1, 0.3, 0.01), 0.15, 0.24, 0.245), 0x8a6a40);
+  } else if (kind === 'boxes') {
+    for (const [x, y, z, ry, s] of [[-0.3, 0, 0, 0.1, 1], [0.32, 0, 0.04, -0.2, 0.9], [0, 0.44, -0.02, 0.45, 0.85]]) {
+      const g = propGeo('carton'); g.scale(s, s, s); g.rotateY(ry); g.translate(x, y, z); add(g, null);
+    }
+  } else if (kind === 'stall') {
+    for (const s of [-1, 1]) for (const t of [-1, 1]) add(P_(Bx(0.08, 2.3, 0.08), s * 1.32, 1.15, t * 0.52), 0x8a6236);
+    add(P_(Bx(2.7, 0.85, 0.9), 0, 0.5, 0.0), 0xb07a46);
+    add(P_(Bx(2.78, 0.06, 0.98), 0, 0.95, 0.0), 0x8a5a30);
+    for (let i = 0; i < 7; i++) add(P_(Bx(0.4, 0.04, 1.3), -1.2 + i * 0.4, 2.28, 0.12, -0.22), i % 2 ? 0xf4f1ea : 0xd8342a);
+    const fruit = [0xf28a1c, 0xd8342a, 0x7ac043, 0xf2d04a];
+    for (let i = 0; i < 12; i++) add(P_(new T.IcosahedronGeometry(0.1, 0), -1.05 + (i % 6) * 0.42, 1.06 + Math.floor(i / 6) * 0.04, -0.2 + Math.floor(i / 6) * 0.3), fruit[i % 4]);
+  } else if (kind === 'rail') {
+    for (const s of [-1, 1]) add(P_(Bx(0.14, 1.15, 0.14), s * 1.12, 0.57, 0), 0x6a5038);
+    for (const y of [0.45, 0.9]) add(P_(Bx(2.4, 0.12, 0.06), 0, y, 0.06, 0, 0, (y > 0.6 ? 0.02 : -0.02)), 0x8a6a48);
+  } else if (kind === 'chainlink') {
+    for (const s of [-1, 1]) add(P_(Cy(0.04, 0.04, 1.95, 6), s * 1.22, 0.97, 0), 0x8a9096);
+    add(P_(Cy(0.03, 0.03, 2.5, 6), 0, 1.9, 0, 0, 0, Math.PI / 2), 0x8a9096);
+    for (let i = 0; i < 10; i++) { add(P_(Bx(0.012, 1.85, 0.012), -1.1 + i * 0.245, 0.95, 0, 0, 0, 0.42), 0xa8b0b8); add(P_(Bx(0.012, 1.85, 0.012), -1.1 + i * 0.245, 0.95, 0, 0, 0, -0.42), 0xa8b0b8); }
+  } else if (kind === 'billboard') {
+    for (const s of [-1, 1]) add(P_(Bx(0.22, 5.0, 0.22), s * 2.0, 2.5, 0), 0x6a5a48);
+    add(P_(Bx(5.3, 2.5, 0.14), 0, 5.05, -0.02), 0xe8e4dc);
+    add(P_(new T.PlaneGeometry(5.1, 2.3), 0, 5.05, 0.06), 0xffffff, AT(384, 128, 512, 256));
+    add(P_(Bx(5.2, 0.06, 0.5), 0, 3.82, 0.2), 0x55585f);
+    for (const s of [-1, 1]) add(P_(Bx(0.08, 0.3, 0.3), s * 1.6, 6.35, 0.3, 0.5), 0x2a2c30);
+  } else if (kind === 'busStop~1') {
+    // the glass is gone: the frame, the roof, the bench and the sign are left
+    for (const s of [-1, 1]) for (const t of [-1, 1]) add(P_(Bx(0.08, 2.4, 0.08), s * 1.58, 1.2, t * 0.62), 0x55585f);
+    add(P_(Bx(3.36, 0.1, 1.56), 0, 2.45, 0, 0.06), 0x3a3c40);
+    add(P_(Bx(3.3, 0.05, 1.5), 0, 2.52, 0, 0.06), 0x2f8f5a);
+    add(P_(Bx(1.8, 0.05, 0.36), -0.4, 0.48, -0.42), 0xb07a46);
+    for (const s of [-1, 1]) add(P_(Bx(0.05, 0.48, 0.3), -0.4 + s * 0.8, 0.24, -0.42), 0x2a2c30);
+    for (let i = 0; i < 6; i++) add(P_(Bx(0.18, 0.12, 0.03), -1.4 + i * 0.5, 0.12 + (i % 2) * 0.08, -0.64, 0, 0, i * 0.7), 0x9ec8dc);
+    add(P_(new T.CircleGeometry(0.3, 16), 1.58, 2.2, 0.66), 0xffffff, AT(256, 128, 384, 256));
+  } else if (kind === 'shed' || kind === 'shed~1') {
+    const open = kind === 'shed~1';
+    add(P_(Bx(3.6, 0.12, 2.8), 0, 0.06, 0), 0x6a5038);
+    // walls: planks (two shades); the front (+z) has the door; ~1: the front and its door are gone
+    for (const [x, z, w, d, ry] of [[0, -1.36, 3.6, 0.08, 0], [-1.76, 0, 0.08, 2.8, 0], [1.76, 0, 0.08, 2.8, 0]]) {
+      for (let i = 0; i < 4; i++) {
+        const a = w > d ? w : d, o = -a / 2 + (i + 0.5) * a / 4;
+        add(P_(Bx(w > d ? a / 4 - 0.02 : w, 2.1, w > d ? d : a / 4 - 0.02), x + (w > d ? o : 0), 1.17, z + (w > d ? 0 : o), 0, ry), i % 2 ? 0x9a6a3a : 0x8a5a30);
+      }
+    }
+    if (!open) {
+      for (const s of [-1, 1]) add(P_(Bx(1.1, 2.1, 0.08), s * 1.25, 1.17, 1.36), 0x9a6a3a);
+      add(P_(Bx(1.3, 2.0, 0.06), 0, 1.12, 1.38), 0x6a4a2a);
+      add(P_(Bx(0.08, 0.08, 0.06), 0.45, 1.1, 1.43), 0xd8c87a);
+      add(P_(Bx(0.06, 0.7, 0.9), 1.8, 1.4, 0), 0x9ec8dc);
+    } else {
+      add(P_(Bx(0.12, 2.1, 0.12), -1.72, 1.17, 1.32), 0x6a5038); add(P_(Bx(0.12, 2.1, 0.12), 1.72, 1.17, 1.32), 0x6a5038);
+    }
+    for (const s of [-1, 1]) add(P_(Bx(3.9, 0.08, 1.7), 0, 2.55, s * 0.72, s * (open ? 0.42 : 0.38), 0, open && s > 0 ? 0.08 : 0), 0x5a4a44);
+    for (const s of [-1, 1]) add(P_(new T.ConeGeometry(1.45, 0.55, 3), s * 1.76, 2.48, 0, 0, Math.PI / 2, 0).scale(1, 1, 1), 0x8a5a30);
+  } else if (kind === 'shed~2') {
+    // what's left of a shed: the floor, two corner posts, a wall lying flat and a heap of planks
+    add(P_(Bx(3.6, 0.12, 2.8), 0, 0.06, 0), 0x6a5038);
+    add(P_(Bx(0.12, 1.4, 0.12), -1.72, 0.7, -1.32), 0x6a5038); add(P_(Bx(0.12, 0.9, 0.12), 1.72, 0.45, -1.32, 0.3), 0x6a5038);
+    add(P_(Bx(3.4, 0.08, 2.0), 0.1, 0.18, -0.2, 0, 0.08, 0.03), 0x8a5a30);
+    for (let i = 0; i < 7; i++) add(P_(Bx(1.8 - (i % 3) * 0.3, 0.06, 0.2), -0.6 + (i % 4) * 0.35, 0.26 + i * 0.05, -0.6 + (i % 3) * 0.4, 0.1 * i, i * 0.9, 0.08 * (i % 2)), i % 2 ? 0x9a6a3a : 0x5a4a44);
   }
   return pgeo(L);
 }
@@ -1378,8 +1797,9 @@ function propMesh(kind){
   if (km.mesh) { HX.scene.remove(km.mesh); km.mesh.dispose && km.mesh.dispose(); }
   const cap = Math.max(16, Math.pow(2, Math.ceil(Math.log2(km.list.length + 1))));
   const m = new T.InstancedMesh(km.geo, PMAT, cap);
-  m.frustumCulled = false; m.castShadow = kind !== 'cone' && kind !== 'fence'; m.receiveShadow = true;
+  m.frustumCulled = false; m.castShadow = !/^(cone|fence|bush|rail|chainlink|carton|boxes)/.test(kind); m.receiveShadow = true;
   m.count = km.list.length;
+  (_pc || (_pc = new T.Color())).setRGB(1, 1, 1); m.setColorAt(0, _pc);          // (instance colours from the start: see propTint)
   km.mesh = m; km.cap = cap;
   HX.scene.add(m);
   for (const p of km.list) propMatrix(p);
@@ -1387,22 +1807,33 @@ function propMesh(kind){
   return km;
 }
 const _pq = { q: null, e: null, p: null, s: null, ax: null, q2: null };
+let _pc = null;
+// every prop mesh has instance colours (white unless tinted): they share one material, and a shader built for
+// instance colours must never meet a mesh without them
+function propTint(km, p){
+  (_pc || (_pc = new T.Color())).setHex(km.tint && p.tint ? p.tint : 0xffffff).convertSRGBToLinear();
+  km.mesh.setColorAt(p.ii, _pc); if (km.mesh.instanceColor) km.mesh.instanceColor.needsUpdate = true;
+}
 function propMatrix(p){
-  const km = KM[p.kind]; if (!km || !km.mesh) return;
+  const km = KM[p.lk]; if (!km || !km.mesh || p.ii < 0) return;
   if (p.state === 3) { km.mesh.setMatrixAt(p.ii, ZERO_M); km.mesh.instanceMatrix.needsUpdate = true; return; }
-  if (p.body) return;
+  propTint(km, p);
+  if (p.body) { propMatrixFromBody(p, p.body); return; }
   _pq.q.setFromAxisAngle(_pq.ax.set(0, 1, 0), p.yaw);
-  if (p.bend > 0) { _pq.q2.setFromAxisAngle(_pq.ax.set(p.bax, 0, p.baz), p.bend); _pq.q.premultiply(_pq.q2); }
-  _pq.p.set(p.x, 0, p.z); _pq.s.set(p.sx, 1, 1);
+  // leaning (bent, or swaying back after a knock)
+  const bend = p.bend + (p.swayT > 0 ? Math.sin(p.swayT * 14) * p.sway * Math.min(1, p.swayT) : 0);
+  if (bend) { const ax = p.bax || p.sax || 0, az = p.baz || p.saz || 0; if (ax || az) { _pq.q2.setFromAxisAngle(_pq.ax.set(ax, 0, az).normalize(), bend); _pq.q.premultiply(_pq.q2); } }
+  _pq.p.set(p.x, 0, p.z); _pq.s.set(p.sx * p.sc, p.sc * (p.squash ? 1 - p.squash * 0.72 : 1), p.sc * (p.squash ? 1 + p.squash * 0.25 : 1));
   _m4.compose(_pq.p, _pq.q, _pq.s);
   km.mesh.setMatrixAt(p.ii, _m4); km.mesh.instanceMatrix.needsUpdate = true;
 }
 const _off = { v: null };
 function propMatrixFromBody(p, b){
-  const km = KM[p.kind]; if (!km || !km.mesh) return;
+  const km = KM[p.lk]; if (!km || !km.mesh || p.ii < 0) return;
   // the body sits at the prop's centre: the instance's origin (its foot) is below it
-  _off.v.set(-km.cx * p.sx, -km.cy, -km.cz).applyQuaternion(b.q);
-  _pq.p.copy(b.p).add(_off.v); _pq.s.set(p.sx * Math.max(0.001, b.fade), Math.max(0.001, b.fade), Math.max(0.001, b.fade));
+  const sc = p.sc || 1, f = Math.max(0.001, b.fade) * sc;
+  _off.v.set(-km.cx * p.sx * sc, -km.cy * sc, -km.cz * sc).applyQuaternion(b.q);
+  _pq.p.copy(b.p).add(_off.v); _pq.s.set(p.sx * f, f, f);
   _m4.compose(_pq.p, b.q, _pq.s);
   km.mesh.setMatrixAt(p.ii, _m4); km.mesh.instanceMatrix.needsUpdate = true;
 }
@@ -1413,17 +1844,20 @@ function propBox(p, K){
   PB.x = p.x; PB.z = p.z; PB.fx = p.sn; PB.fz = p.cs; PB.rx = p.cs; PB.rz = -p.sn; PB.hl = p.hl; PB.hw = p.hw;
   return PB;
 }
+// a 1300 kg car's energy at v m/s: the kinds' brk speeds are calibrated on it (so a heavier car breaks things slower)
+const E1300 = (v) => 650 * v * v;
+const thrScale = () => { const D = DS(); return D && D.CFG ? D.CFG.thrScale : 1; };
 function propsVsCars(dt){
   if (!PROPS.length) return;
-  const cars = HX.cars;
+  const cars = HX.cars, D = DS(), thr = thrScale();
   for (let i = 0; i < cars.length; i++) {
     const c = cars[i], P = c.ph; if (!P || c.pos.y < -0.5 || c.pos.y > 1.6) continue;        // (sunk, or flying over)
-    const S = P.S, list = propsNear(c.pos.x, c.pos.z, S.R + 0.6);
+    const S = P.S, list = propsNear(c.pos.x, c.pos.z, S.R + 0.9);
     if (!list.length) continue;
     boxOf(c, CB);
     for (let k = 0; k < list.length; k++) {
       const p = list[k];
-      if (p.state >= 2) continue;
+      if (p.state >= 2 || p.gone) continue;
       const K = p.K;
       let hit;
       if (K.s === 'c') hit = satCircle(CB, p.x, p.z, p.r);
@@ -1433,22 +1867,54 @@ function propsVsCars(dt){
       // how hard the car meets it (its velocity at the contact, into the prop)
       const rx = px - c.pos.x, rz = pz - c.pos.z;
       const vx = P.vx + P.w * rz, vz = P.vz - P.w * rx, vn = vx * nx + vz * nz;
-      const brk = p.state === 1 ? Math.min(K.brk, 3) : K.brk;
-      if (vn > brk) {
-        breakProp(p, vx, vz, vn, c, px, pz);
+      // a bush: nothing to hit, it goes flat (and takes a little of the speed)
+      if (K.pass) { if (p.state === 0 && vn > K.brk) { squashProp(p, c, vx, vz, vn); if (!c.remote) { P.vx *= 0.97; P.vz *= 0.97; } } continue; }
+      // heavy and movable: it comes loose; from then on the two push each other (solids())
+      if (K.mode === 'heavy') {
+        if (vn > 0.4 || CT.depth > 0.04) looseHeavy(p, c);
+        else if (!c.remote) { resolve(c, P, null, null, nx, nz, px, pz, CT.depth, 0.1, 0.3, 1.0); boxOf(c, CB); }
+        continue;
+      }
+      // the hit's energy (all of this car's mass: the prop is held down until it gives) against what the kind takes;
+      // the damage it already has makes it weaker. A contact that goes on (leaning on it) counts once.
+      const v0 = Math.max(0, vn), Eh = 0.5 * S.m * v0 * v0, Eb = E1300(K.brk) * thr;
+      const fresh = HX.time - p.hitT > 0.3 || p.hitBy !== c;
+      const need = Eb * (p.state === 1 && !K.stages ? 0.3 : 1) * (1 - Math.min(0.8, p.dmg * 0.8));
+      if (v0 > 0.2 && Eh >= need && (fresh || Eh >= Eb)) {
+        p.hitT = HX.time; p.hitBy = c;
+        const st0 = p.state;
+        breakProp(p, vx, vz, vn, c, px, pz, false, 0, Eh);
         if (!c.remote) {
-          // it takes some of the car's speed with it
-          const take = Math.min(0.75, K.m / (S.m + K.m) * 1.3 + (K.slow || 0)) * (S.bike ? 1.5 : 1);
+          // it takes some of the car's speed with it (a heavier car loses less); a felled tree is a body now and
+          // does its own pushing back (solids())
+          const solidNow = p.body && p.body.solid;
+          // (felling a tree costs the most when the hit only just did it: a bus hardly notices)
+          const take = K.mode === 'tree' ? clamp(0.12 + 0.36 * need / Math.max(1, Eh), 0.14, 0.48)
+            : solidNow ? 0.08 : Math.min(0.75, K.m / (S.m + K.m) * 1.3 + (K.slow || 0) * clamp(1600 / S.m, 0.25, 1.4)) * (S.bike ? 1.5 : 1) * (p.state === 1 && st0 === 0 ? 0.6 : 1);
           P.vx -= nx * vn * take; P.vz -= nz * vn * take;
           if (K.m > 60 || S.bike) note(c, P, null, vn * take, vn * take, px, pz, nx, nz, 'prop');
+          // (it stands yet: the next stage holds it back like a wall)
+          if (p.state < 2 && !K.light) { resolve(c, P, null, null, nx, nz, px, pz, CT.depth, 0.1, 0.3, 1.0); boxOf(c, CB); }
         }
-      } else if (!c.remote) {
-        // too slow to knock it over: it's as good as a wall
-        resolve(c, P, null, null, nx, nz, px, pz, CT.depth, 0.1, 0.3, 1.0);
-        boxOf(c, CB);
+        if (D) D.impact('car-prop', c, p, px, pz, nx, nz, vn, Eh, K.mat);
+      } else {
+        // not enough to break it: as good as a wall; a fresh hit leaves its mark (damage adds up)
+        if (fresh && v0 > 1.2) { p.hitT = HX.time; p.hitBy = c; damageProp(p, Eh / Math.max(1, Eb), c, vx, vz, vn); if (D) D.impact('car-prop', c, p, px, pz, nx, nz, vn, Eh, K.mat); }
+        if (!c.remote) { resolve(c, P, null, null, nx, nz, px, pz, CT.depth, 0.1, 0.3, 1.0); boxOf(c, CB); }
       }
     }
   }
+}
+// a knock it takes without breaking: it sways, leans once it's had enough, a structure gives up its first part
+function damageProp(p, frac, by, vx, vz, vn){
+  if (!(frac > 0.06)) return;
+  const K = p.K, sp = Math.hypot(vx, vz) || 1, dx = vx / sp, dz = vz / sp;
+  p.dmg = Math.min(0.99, p.dmg + frac * 0.45);
+  if (K.s === 'c' || K.mode === 'stage' || K.mode === 'bend') { p.sax = dz; p.saz = -dx; p.sway = Math.min(0.14, 0.03 + frac * 0.12) * (K.mode === 'tree' ? 1 : 0.6); p.swayT = 1.3; SWAY.add(p); }
+  if (p.dmg > 0.45 && (K.mode === 'tree' || K.mode === 'bend' || K.mode === 'topple') && p.state === 0) { if (!p.bend) { p.bax = dz; p.baz = -dx; } p.bend = p.bendT = Math.min(0.17, p.dmg * 0.17); }
+  if (K.mode === 'stage' && p.state === 0 && p.dmg > 0.55) breakProp(p, vx, vz, vn, by, p.x, p.z, false, 0, E1300(K.brk) * 0.9);
+  propMatrix(p); saveProp(p);
+  const D = DS(); if (D) D.onProp(p, p.state, p.state, { vx, vz, veq: Math.sqrt(Math.max(0, frac) * E1300(K.brk) / 650), by, gen: 0, loud: near(p.x, p.z, 70), damage: true });
 }
 // people on foot don't walk through standing props
 function propsPush(pos, r){
@@ -1457,6 +1923,7 @@ function propsPush(pos, r){
   for (let k = 0; k < list.length; k++) {
     const p = list[k]; if (p.state >= 2) continue;
     const K = p.K;
+    if (K.pass) continue;
     if (K.s === 'c') {
       if (p.state === 1 && p.bend > 0.9) continue;
       const dx = pos.x - p.x, dz = pos.z - p.z, d = Math.hypot(dx, dz), m = p.r + r;
@@ -1474,69 +1941,223 @@ function propsPush(pos, r){
     pos.x = B.x + B.fx * lf + B.rx * lr; pos.z = B.z + B.fz * lf + B.rz * lr;
   }
 }
-const BROKE = [];   // recent breaks, for the other page: [id, dir (deg), speed, time]
+const BROKE = [];   // recent breaks, for the other page: [key, dir (deg), speed, time]
 const GEYSERS = [];
-function breakProp(p, vx, vz, vn, by, px, pz, fromNet){
-  const K = p.K, sp = Math.hypot(vx, vz) || 1, dx = vx / sp, dz = vz / sp;
-  const loud = near(p.x, p.z, 70);
-  if (!fromNet && G().host) BROKE.push([p.id, Math.round(Math.atan2(dx, dz) * 57.3), Math.round(vn), HX.time]);
-  if (!fromNet && p.state === 0) HX.fire('propbreak', { kind: p.kind, pos: new T.Vector3(p.x, 0, p.z), by: by || null, prop: p.parent || p });
-  // bend-kinds bend first; only a hard hit (or a second one) snaps them off
-  if (K.mode === 'bend' && (vn < K.snap && p.state === 0)) {
-    p.state = 1; p.bax = dz; p.baz = -dx; p.bendT = Math.min(1.45, 0.45 + vn * 0.1);
-    if (loud) SND.prop(K.snd, vn / 12, p.x, p.z);
-    if (loud) sparks(p.x, 0.4, p.z, 3, vn);
-    return;
+function propSound(K, v, x, z, loud){
+  if (!loud) return;
+  const D = DS(); if (D && D.sound) D.sound(K.mat || K.snd, v, x, z); else SND.prop(K.snd, v, x, z);
+}
+// the shapes bits of each material break into: [length, thickness, width] ranges
+function fragDims(mat){
+  if (mat === 'glass') return [rnd(0.08, 0.3), 0.014, rnd(0.06, 0.22)];
+  if (mat === 'metal') return [rnd(0.2, 0.5), rnd(0.03, 0.07), rnd(0.1, 0.28)];
+  if (mat === 'plastic') return [rnd(0.15, 0.35), rnd(0.03, 0.06), rnd(0.1, 0.25)];
+  if (mat === 'concrete') { const s = rnd(0.1, 0.28); return [s, s * rnd(0.6, 1), s * rnd(0.7, 1)]; }
+  if (mat === 'cardboard') return [rnd(0.2, 0.4), 0.012, rnd(0.15, 0.3)];
+  if (mat === 'veg') return [rnd(0.3, 0.8), 0.05, 0.05];
+  return [rnd(0.4, 0.9), rnd(0.04, 0.1), rnd(0.06, 0.16)];
+}
+const chunkMul = () => { const D = DS(); return D ? D.q('chunkMul') : (low() ? 0.6 : 1); };
+function bitsOf(p, mat, n, vx, vz, y0, y1, cols){
+  const cs = p.cs, sn = p.sn, half = p.hw || p.r || 0.4;
+  n = Math.max(1, Math.round(n * chunkMul()));
+  for (let i = 0; i < n; i++) {
+    const o = rnd(-1, 1) * half, x = p.x + cs * o, z = p.z - sn * o, d = fragDims(mat);
+    chunk(x, rnd(y0, y1), z, d[0], d[1], d[2], pickA(cols || p.K.chunks || [0x9aa0a8]), vx * rnd(0.45, 1.0) + rnd(-1.5, 1.5), rnd(2, 5), vz * rnd(0.45, 1.0) + rnd(-1.5, 1.5), rnd(6, 10) * (DS() ? DS().q('lifeMul') : 1));
   }
-  const wasIntact = p.state === 0;
-  p.state = 2; p.broken = true; p.brokeT = HX.time;
-  if (p.parent) { if (!p.parent.broken) { p.parent.broken = true; callBreak(p.parent); } } else callBreak(p);
-  if (loud) SND.prop(K.snd, vn / 12, p.x, p.z);
-  const km = KM[p.kind];
-  if (K.mode === 'splinter' || K.mode === 'shatter') {
-    p.state = 3; propMatrix(p);
-    if (!loud) return;
-    const n = low() ? 4 : K.mode === 'shatter' ? 9 : 7, cs = p.cs, sn = p.sn;
-    for (let i = 0; i < n; i++) {
-      const o = rnd(-1, 1) * p.hw, x = p.x + cs * o, z = p.z - sn * o, hex = pickA(K.chunks);
-      const long = K.mode === 'splinter' ? rnd(0.4, 0.9) : rnd(0.3, 1.2);
-      chunk(x, rnd(0.3, 0.9), z, long, rnd(0.04, 0.1), rnd(0.06, 0.16), hex, vx * rnd(0.5, 1.0) + rnd(-1.5, 1.5), rnd(2, 5), vz * rnd(0.5, 1.0) + rnd(-1.5, 1.5), rnd(6, 10));
-    }
-    if (K.mode === 'shatter' && HX.burst) { HX.burst(new T.Vector3(p.x, 1.4, p.z), low() ? 14 : 30, [0xd8ecf6, 0xffffff, 0x9ec8dc], 5, 0.06, 1.0, -12, 0.4); SND.glass(p.x, p.z, 1.6); }
-    return;
-  }
-  // the whole thing comes loose and flies (or topples)
-  const sz = km.size, m = K.m;
-  const b = body({ kind: 'prop', prop: p, m, iI: 1 / (m * (sz.x * sz.x + sz.y * sz.y + sz.z * sz.z) / 12 + 0.01), pts: km.pts.map(v => v.clone().multiply(new T.Vector3(p.sx, 1, 1))), e: 0.25, mu: 0.6, life: 1e9, r: sz.length() / 2 });
+}
+// a loose body for a prop (it flies, topples, slides): at its centre, turned as it stands (or leans)
+function propBody(p, dx, dz){
+  const K = p.K, km = KM[p.lk] && KM[p.lk].geo ? KM[p.lk] : propMesh(p.lk);
+  if (!km || !km.size) return null;
+  const sc = p.sc || 1, sz = km.size, m = K.m * sc * sc * sc * (p.sx || 1);
+  const ex = sz.x * p.sx * sc / 2, ey = sz.y * sc / 2, ez = sz.z * sc / 2;
+  const b = body({ kind: 'prop', prop: p, m, iI: 1 / (m * 4 * (ex * ex + ey * ey + ez * ez) / 12 + 0.01), pts: km.pts.map(v => v.clone().multiply(new T.Vector3(p.sx * sc, sc, sc))), e: K.mode === 'heavy' ? 0.08 : 0.25, mu: K.mat === 'concrete' ? 0.8 : 0.6, life: 1e9, r: Math.hypot(ex, ey, ez) });
   p.body = b;
-  // its centre, where it stands (or leans)
   const q0 = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), p.yaw);
-  if (p.bend > 0) q0.premultiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(p.bax || dz, 0, p.baz || -dx), p.bend));
+  if (p.bend > 0 && (p.bax || p.baz)) q0.premultiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(p.bax, 0, p.baz).normalize(), p.bend));
   b.q.copy(q0);
-  b.p.set(km.cx * p.sx, km.cy, km.cz).applyQuaternion(q0).add(new T.Vector3(p.x, 0, p.z));
-  if (K.mode === 'topple') {
-    // a lamp post tips over from its foot
-    b.v.set(dx * Math.min(3, vn * 0.2), 0.5, dz * Math.min(3, vn * 0.2));
-    b.w.set(dz, 0, -dx).multiplyScalar(Math.min(1.6, 0.35 + vn * 0.06));
-    if (loud && HX.burst) HX.burst(new T.Vector3(p.x, 0.3, p.z), 8, [0xffe08a, 0xffc040], 4, 0.05, 0.4, -12, 0.5);
-  } else {
-    const k = K.light ? rnd(1.1, 1.5) : rnd(0.7, 1.15) * clamp(40 / Math.max(K.m, 8), 0.5, 1.2);
-    b.v.set(vx * k + rnd(-1, 1), clamp(1.5 + vn * 0.25, 1.5, 7) * (K.light ? 1.3 : 1), vz * k + rnd(-1, 1));
-    b.w.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(K.light ? 12 : 6).add(new T.Vector3(dz, 0, -dx).multiplyScalar(vn * 0.4));
+  b.p.set(km.cx * p.sx * sc, km.cy * sc, km.cz * sc).applyQuaternion(q0).add(new T.Vector3(p.x, 0, p.z));
+  if (K.solid) {
+    // a tree is in the way by its trunk (its crown lies across the road but a car pushes through leaves)
+    if (K.mode === 'tree') makeSolid(b, new T.Vector3(0.32 * sc, 1.25 * sc, 0.32 * sc), new T.Vector3(-km.cx * sc, (1.25 - km.cy) * sc, -km.cz * sc));
+    else makeSolid(b, new T.Vector3(ex, ey, ez), null);
   }
-  if (K.mode === 'burst') { GEYSERS.push({ x: p.x, z: p.z, t: low() ? 6 : 12, sT: 0 }); if (loud) SND.prop('water', 1, p.x, p.z); }
-  if (loud && K.bits && HX.emit) {
-    const pv = new T.Vector3(p.x, 0.8, p.z), vv = new T.Vector3();
-    for (let i = 0; i < (low() ? 5 : 12); i++) { vv.set(vx * 0.3 + rnd(-2, 2), rnd(2, 5), vz * 0.3 + rnd(-2, 2)); HX.emit(pv, vv, pickA(K.bits), rnd(0.05, 0.1), rnd(1.4, 2.4), -5, 1.5); }
+  return b;
+}
+// heavy things come loose (a body at rest where it stood); pushing it is the solids' business
+function looseHeavy(p, by){
+  if (p.body || p.state >= 2) return;
+  const b = propBody(p, 0, 0); if (!b) return;
+  b.by = by || null; b.gen = 0; p.state = 2; p.brokeT = HX.time;
+  const D = DS(); if (D) D.onProp(p, 0, 2, { loose: true, by, gen: 0, loud: near(p.x, p.z, 70), veq: 0, vx: 0, vz: 0 });
+}
+// a bush goes flat (and stays flat)
+function squashProp(p, by, vx, vz, vn){
+  if (p.state !== 0) return;
+  p.state = 1; p.squash = 1; p.hitT = HX.time; propMatrix(p); saveProp(p);
+  const D = DS(); if (D) D.onProp(p, 0, 1, { vx, vz, veq: vn, by, gen: 0, loud: near(p.x, p.z, 60), squash: true });
+}
+// a crate stack or a pile of boxes: comes apart in whole crates and boxes, tumbling (a very hard hit: planks)
+const PIECE_LAYOUT = { crate: [[-0.47, 0.46, 0, 0.04], [0.47, 0.46, 0, -0.05], [0.05, 1.38, 0, 0.28]], carton: [[-0.3, 0.22, 0, 0.1], [0.32, 0.2, 0.04, -0.2], [0, 0.62, -0.02, 0.45]] };
+const PIECE = {};
+function pieceObj(kind){
+  let P0 = PIECE[kind];
+  if (!P0) { const g = propGeo(kind); g.computeBoundingBox(); const sz = new T.Vector3(); g.boundingBox.getSize(sz); const cy = (g.boundingBox.min.y + g.boundingBox.max.y) / 2; g.translate(0, -cy, 0); P0 = PIECE[kind] = { g, sz }; }
+  if (!PMAT) PMAT = new T.MeshStandardMaterial({ vertexColors: true, map: propAtlas(), roughness: 0.68, metalness: 0.05, flatShading: true });
+  const o = new T.Mesh(P0.g, PMAT); o.castShadow = true; o.receiveShadow = true;
+  return { o, sz: P0.sz };
+}
+function unstack(p, vx, vz, veq, by, gen, loud){
+  const K = p.K;
+  p.state = 3; p.broken = true; p.brokeT = HX.time; propMatrix(p); callBreak(p);
+  propSound(K, Math.min(1, veq / 10), p.x, p.z, loud);
+  if (K.piece === 'crate' && veq > 16) { if (loud) bitsOf(p, 'wood', 14, vx, vz, 0.3, 1.5); return; }
+  const lay = PIECE_LAYOUT[K.piece], cs = p.cs, sn = p.sn, mass = K.piece === 'crate' ? 32 : 2.5;
+  for (const [lx, ly, lz, ry] of lay) {
+    const { o, sz } = pieceObj(K.piece);
+    const x = p.x + lx * cs + lz * sn, z = p.z - lx * sn + lz * cs;
+    o.position.set(x, ly, z); o.quaternion.setFromAxisAngle(new T.Vector3(0, 1, 0), p.yaw + ry); HX.scene.add(o);
+    const top = ly > 0.5, k = rnd(0.5, 0.95) * (K.piece === 'carton' ? 1.25 : 1);
+    const b = body({ kind: 'part', obj: o, m: mass, iI: 1 / (mass * (sz.x * sz.x + sz.y * sz.y + sz.z * sz.z) / 12 + 0.002), pts: boxPts(sz.x, sz.y, sz.z), e: K.piece === 'crate' ? 0.3 : 0.15, mu: 0.6, life: rnd(30, 45) * (DS() ? DS().q('lifeMul') : 1), r: sz.length() / 2 });
+    b.p.copy(o.position); b.q.copy(o.quaternion); b.by = by; b.gen = gen;
+    b.v.set(vx * k + rnd(-1, 1), rnd(1, 2.5) + (top ? 1.5 : 0) + Math.min(3, veq * 0.12), vz * k + rnd(-1, 1));
+    b.w.set(rnd(-6, 6), rnd(-4, 4), rnd(-6, 6)).multiplyScalar(top ? 1.4 : 1);
   }
-  if (!wasIntact) p.bend = 0;
+  if (loud) bitsOf(p, K.mat, K.piece === 'crate' ? 3 : 5, vx, vz, 0.3, 1.2);
+}
+// a tree goes over from its foot, the way it was pushed, and lies there
+function fell(p, dx, dz, veq, by, gen, loud){
+  p.state = 2; p.broken = true; p.brokeT = HX.time; callBreak(p); SWAY.delete(p); p.swayT = 0;
+  const b = propBody(p, dx, dz); if (!b) { p.state = 3; propMatrix(p); return; }
+  b.by = by || null; b.gen = gen || 0;
+  b.v.set(dx * Math.min(2.5, veq * 0.1), 0.2, dz * Math.min(2.5, veq * 0.1));
+  b.w.set(dz, 0, -dx).multiplyScalar(clamp(0.45 + veq * 0.035, 0.5, 1.3));
+  propSound(p.K, 1, p.x, p.z, loud);
+}
+// a slab of something (a shed's roof, a shelter's roof, a door): a box that flies; solid ones are in the way after
+const SLABM = {};
+function slab(x, y, z, w, h, d, hex, yaw, vx, vy, vz, solid, m, by, gen){
+  const mat = SLABM[hex] || (SLABM[hex] = new T.MeshStandardMaterial({ color: new T.Color(hex).convertSRGBToLinear(), roughness: 0.8, flatShading: true }));
+  const o = new T.Mesh(new T.BoxGeometry(w, h, d), mat); o.castShadow = true; o.receiveShadow = true;
+  o.position.set(x, y, z); o.quaternion.setFromAxisAngle(new T.Vector3(0, 1, 0), yaw); HX.scene.add(o);
+  const b = body({ kind: 'part', obj: o, m, iI: 1 / (m * (w * w + h * h + d * d) / 12 + 0.01), pts: boxPts(w, h, d), e: 0.2, mu: 0.7, life: solid ? 1e9 : rnd(25, 40), r: Math.hypot(w, h, d) / 2 });
+  b.p.copy(o.position); b.q.copy(o.quaternion); b.v.set(vx, vy, vz); b.w.set(rnd(-2, 2), rnd(-1.5, 1.5), rnd(-2, 2)); b.by = by || null; b.gen = gen || 0;
+  b.geoOwned = true;
+  if (solid) makeSolid(b, new T.Vector3(w / 2, h / 2, d / 2), null);
+  return b;
+}
+// a structure's first step: the bus shelter's glass goes, the billboard leans, the shed's front comes off
+function stageOne(p, dx, dz, veq, by, loud){
+  const K = p.K;
+  p.state = 1; p.brokeT = HX.time; p.dmg = Math.max(p.dmg, 0.5);
+  propSound(K, Math.min(1, veq / 9), p.x, p.z, loud);
+  if (p.kind === 'busStop') {
+    setLook(p, 'busStop~1');
+    if (loud) { bitsOf(p, 'glass', 9, dx * veq * 0.6, dz * veq * 0.6, 0.6, 1.9, [0xd8ecf6, 0xffffff, 0x9ec8dc]); if (HX.burst) HX.burst(new T.Vector3(p.x, 1.3, p.z), low() ? 14 : 28, [0xd8ecf6, 0xffffff, 0x9ec8dc], 5, 0.06, 1.0, -12, 0.4); }
+  } else if (p.kind === 'billboard') {
+    p.bax = dz; p.baz = -dx; p.bendT = 0.3; if (!p.bend) p.bend = 0.02;
+  } else if (p.kind === 'shed') {
+    setLook(p, 'shed~1');
+    const fx = p.sn, fz = p.cs;
+    if (loud) {
+      slab(p.x + fx * 1.4, 1.1, p.z + fz * 1.4, 1.3, 2.0, 0.07, 0x6a4a2a, p.yaw, dx * veq * 0.5 + rnd(-1, 1), rnd(1.5, 3), dz * veq * 0.5 + rnd(-1, 1), false, 25, by, 0);
+      bitsOf(p, 'wood', 7, dx * veq * 0.5, dz * veq * 0.5, 0.4, 2.0);
+    }
+  }
+  propMatrix(p);
+}
+// ... and the last: the frame folds (its roof lands, in the way), the billboard comes down, the shed folds flat
+function collapse(p, dx, dz, vx, vz, veq, by, gen, loud){
+  const K = p.K;
+  p.broken = true; p.brokeT = HX.time; callBreak(p); SWAY.delete(p);
+  propSound(K, 1, p.x, p.z, loud);
+  if (p.kind === 'billboard') {
+    p.state = 2;
+    const b = propBody(p, dx, dz); if (!b) { p.state = 3; propMatrix(p); return; }
+    b.by = by || null; b.gen = gen || 0;
+    b.v.set(dx * Math.min(3, veq * 0.2), 0.4, dz * Math.min(3, veq * 0.2));
+    b.w.set(dz, 0, -dx).multiplyScalar(Math.min(1.3, 0.45 + veq * 0.05));
+    return;
+  }
+  const fx = p.sn, fz = p.cs;
+  if (p.kind === 'shed') {
+    setLook(p, 'shed~2'); p.state = 2; p.ruin = true; p.bend = 0; propMatrix(p);
+    if (loud) bitsOf(p, 'wood', 12, vx * 0.6, vz * 0.6, 0.4, 2.4);
+    slab(p.x - fx * 0.3, 2.6, p.z - fz * 0.3, 3.9, 0.09, 1.7, 0x5a4a44, p.yaw, vx * 0.35 + rnd(-1, 1), rnd(1, 2.5), vz * 0.35 + rnd(-1, 1), true, 150, by, gen);
+    return;
+  }
+  // the bus shelter
+  p.state = 3; propMatrix(p);
+  if (loud) { bitsOf(p, 'metal', 6, vx * 0.6, vz * 0.6, 0.4, 2.4, [0x55585f, 0x3a3c40]); bitsOf(p, 'wood', 3, vx * 0.6, vz * 0.6, 0.3, 0.6, [0xb07a46]); }
+  slab(p.x, 2.5, p.z, 3.36, 0.12, 1.56, 0x3a3c40, p.yaw, vx * 0.4 + rnd(-1, 1), rnd(1.5, 3), vz * 0.4 + rnd(-1, 1), true, 140, by, gen);
+}
+function breakProp(p, vx, vz, vn, by, px, pz, fromNet, gen, Eh){
+  const K = p.K, sp = Math.hypot(vx, vz) || 1, dx = vx / sp, dz = vz / sp;
+  const veq = Eh ? Math.sqrt(Eh / 650) : vn;            // the speed a 1300 kg car would have hit it at
+  const loud = near(p.x, p.z, 70), D = DS();
+  gen = gen || 0;
+  if (!fromNet && G().host) BROKE.push([p.key, Math.round(Math.atan2(dx, dz) * 57.3), Math.round(veq), HX.time]);
+  if (!fromNet && p.state === 0) HX.fire('propbreak', { kind: p.kind, pos: new T.Vector3(p.x, 0, p.z), by: by || null, prop: p.parent || p, gen, mat: K.mat, cat: K.cat, key: p.key });
+  const from = p.state;
+  let told = false;            // (squashProp and looseHeavy tell js/destruct.js themselves)
+  p.gen = gen;
+  try {
+    // bend-kinds bend first; only a hard hit (or a second one) snaps them off
+    if (K.mode === 'bend' && (veq < K.snap && p.state === 0)) {
+      p.state = 1; p.bax = dz; p.baz = -dx; p.bendT = Math.min(1.45, 0.45 + veq * 0.1);
+      propSound(K, veq / 12, p.x, p.z, loud);
+      if (loud && K.mat === 'metal') sparks(p.x, 0.4, p.z, 3, veq);
+      return;
+    }
+    if (K.mode === 'stage' && p.state === 0 && veq < K.brk * 1.7) { stageOne(p, dx, dz, veq, by, loud); return; }
+    if (K.mode === 'tree') { if (p.state < 2) fell(p, dx, dz, veq, by, gen, loud); return; }
+    if (K.mode === 'heavy') { told = true; looseHeavy(p, by); if (p.body) { p.body.v.x += dx * Math.min(12, vn * 0.6); p.body.v.z += dz * Math.min(12, vn * 0.6); p.body.v.y += Math.min(4, vn * 0.15); p.body.asleep = false; } return; }
+    if (K.mode === 'squash') { told = true; squashProp(p, by, vx, vz, vn); return; }
+    if (K.mode === 'stack') { unstack(p, vx, vz, veq, by, gen, loud); return; }
+    if (K.mode === 'stage') { collapse(p, dx, dz, vx, vz, veq, by, gen, loud); return; }
+    const wasIntact = p.state === 0;
+    p.state = 2; p.broken = true; p.brokeT = HX.time;
+    if (p.parent) { if (!p.parent.broken) { p.parent.broken = true; callBreak(p.parent); } } else callBreak(p);
+    propSound(K, veq / 12, p.x, p.z, loud);
+    if (K.mode === 'splinter' || K.mode === 'shatter') {
+      p.state = 3; propMatrix(p);
+      if (!loud) return;
+      bitsOf(p, K.mat, K.mode === 'shatter' ? 9 : 7, vx, vz, 0.3, 0.9);
+      if (K.mode === 'shatter' && HX.burst) { HX.burst(new T.Vector3(p.x, 1.4, p.z), low() ? 14 : 30, [0xd8ecf6, 0xffffff, 0x9ec8dc], 5, 0.06, 1.0, -12, 0.4); SND.glass(p.x, p.z, 1.6); }
+      if (K.bits && HX.emit) { const pv = new T.Vector3(p.x, 1.0, p.z), vv = new T.Vector3(); for (let i = 0; i < Math.round(12 * chunkMul()); i++) { vv.set(vx * 0.3 + rnd(-2, 2), rnd(2, 5), vz * 0.3 + rnd(-2, 2)); HX.emit(pv, vv, pickA(K.bits), rnd(0.07, 0.12), rnd(1.4, 2.4), -9, 1.2); } }
+      return;
+    }
+    // the whole thing comes loose and flies (or topples)
+    const b = propBody(p, dx, dz); if (!b) { p.state = 3; propMatrix(p); return; }
+    b.by = by || null; b.gen = gen;
+    if (K.mode === 'topple') {
+      // a lamp post tips over from its foot
+      b.v.set(dx * Math.min(3, veq * 0.2), 0.5, dz * Math.min(3, veq * 0.2));
+      b.w.set(dz, 0, -dx).multiplyScalar(Math.min(1.6, 0.35 + veq * 0.06));
+      if (loud && HX.burst) HX.burst(new T.Vector3(p.x, 0.3, p.z), 8, [0xffe08a, 0xffc040], 4, 0.05, 0.4, -12, 0.5);
+    } else {
+      const k = K.light ? rnd(1.1, 1.5) : rnd(0.7, 1.15) * clamp(40 / Math.max(K.m, 8), 0.5, 1.2);
+      b.v.set(vx * k + rnd(-1, 1), clamp(1.5 + vn * 0.25, 1.5, 7) * (K.light ? 1.3 : 1), vz * k + rnd(-1, 1));
+      b.w.set(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).multiplyScalar(K.light ? 12 : 6).add(new T.Vector3(dz, 0, -dx).multiplyScalar(vn * 0.4));
+    }
+    if (K.mode === 'burst') { GEYSERS.push({ x: p.x, z: p.z, t: low() ? 6 : 12, sT: 0 }); if (loud) SND.prop('water', 1, p.x, p.z); }
+    if (loud && K.bits && HX.emit) {
+      const pv = new T.Vector3(p.x, 0.8, p.z), vv = new T.Vector3();
+      for (let i = 0; i < Math.round((low() ? 5 : 12) * chunkMul()); i++) { vv.set(vx * 0.3 + rnd(-2, 2), rnd(2, 5), vz * 0.3 + rnd(-2, 2)); HX.emit(pv, vv, pickA(K.bits), rnd(0.05, 0.1), rnd(1.4, 2.4), -5, 1.5); }
+    }
+    if (!wasIntact) p.bend = 0;
+  } finally {
+    if (p.state !== from) saveProp(p);
+    if (D && !told) D.onProp(p, from, p.state, { vx, vz, veq, by, gen, loud, fromNet: !!fromNet, body: p.body });
+  }
 }
 function callBreak(h){ if (typeof h.onBreak === 'function') { try { h.onBreak(h); } catch (e) { console.warn('prop onBreak', e); } } }
 function propSettled(p, b){ /* a body dropped (only on repair) */ }
 // put broken props back once nobody has seen them for a while
 let repairI = 0;
 function repairProps(){
-  if (!PROPS.length) return;
+  if (!PROPS.length || HX.ENDLESS) return;          // (the endless world remembers what broke for the run instead)
   for (let k = 0; k < 30; k++) {
     repairI = (repairI + 1) % PROPS.length;
     const p = PROPS[repairI];
@@ -1555,8 +2176,9 @@ function repairProps(){
 function propsFrame(dt){
   // new props since the last frame: (re)build the meshes
   for (const k in KM) { const km = KM[k]; if (km.dirty) { km.dirty = false; propMesh(k); if (km.mesh) { km.mesh.count = km.list.length; for (const p of km.list) if (p.ii >= 0) propMatrix(p); } } }
-  // bending signs ease over
+  // bending signs ease over; knocked trees and posts sway back
   for (const k in KM) for (const p of KM[k].list) if (p.state === 1 && Math.abs(p.bend - p.bendT) > 0.002) { p.bend = damp(p.bend, p.bendT, 9, dt); propMatrix(p); }
+  for (const p of SWAY) { p.swayT -= dt; if (p.swayT <= 0 || p.state >= 2) { p.swayT = 0; SWAY.delete(p); } propMatrix(p); }
   // hydrant geysers
   for (let i = GEYSERS.length - 1; i >= 0; i--) {
     const g = GEYSERS[i]; g.t -= dt; if (g.t <= 0) { GEYSERS.splice(i, 1); continue; }
@@ -1726,6 +2348,7 @@ function init(hx){
   HX = hx; T = HX.THREE;
   _w = new T.Vector3(); _m4 = new T.Matrix4(); _sc = new T.Vector3(); _qd = new T.Quaternion(); ZERO_M = new T.Matrix4().makeScale(0, 0, 0);
   _pq.q = new T.Quaternion(); _pq.q2 = new T.Quaternion(); _pq.p = new T.Vector3(); _pq.s = new T.Vector3(); _pq.ax = new T.Vector3(); _off.v = new T.Vector3();
+  _ax = new T.Vector3(); _ay = new T.Vector3(); _az = new T.Vector3();
   const VEH = HX.VEH;
   VEH.drive = drive; VEH.collide = collide; VEH.bodyVsCars = bodyVsCars; VEH.populate = populate;
   VEH.steer = steer; VEH.follow = follow; VEH.stats = statsFor; VEH.honk = honk; VEH.phys = phys; VEH.sound = true;
@@ -1739,7 +2362,10 @@ function init(hx){
   HX.bodyVsCars = bodyVsCars; HX.driveCar = drive; HX.carsVsCars = collide;
   HX.aiSteer = (c, tx, tz, maxSpd) => steer(c, tx, tz, maxSpd, 1 / 60);
   HX.aiFollow = follow;
-  HX.props = { add: addProp, remove: removeProp, kinds: Object.keys(PK), list: PSET.all, near: (x, z, r) => propsNear(x, z, r).slice(), break: (h, dirx, dirz, spd) => { const ps = h.segs || [h]; for (const p of ps) if (p.state < 2) breakProp(p, (dirx || 0) * (spd || 8), (dirz || 1) * (spd || 8), spd || 8, null, p.x, p.z); } };
+  HX.props = { add: addProp, remove: removeProp, kinds: Object.keys(PK), info: PK, list: PSET.all, near: (x, z, r) => propsNear(x, z, r).slice(), break: (h, dirx, dirz, spd) => { const ps = h.segs || [h]; for (const p of ps) if (p.state < 2) breakProp(p, (dirx || 0) * (spd || 8), (dirz || 1) * (spd || 8), spd || 8, null, p.x, p.z); },
+    byKey: (k) => KEYS.get(k) || null, bodies: () => BODIES, solids: () => SOL, blast, damage: damageProp, loosen: looseHeavy, dropBody,
+    // every prop as it was built, the loose bodies gone (a new run on the same world)
+    resetAll(){ for (const b of BODIES.slice()) dropBody(b); for (const p of PROPS) { if (p.gone) continue; p.state = 0; p.broken = false; p.dmg = 0; p.bend = p.bendT = 0; p.squash = 0; p.ruin = false; p.swayT = 0; p.body = null; if (p.lk !== p.kind) setLook(p, p.kind); propMatrix(p); } SWAY.clear(); GEYSERS.length = 0; } };
   HX.on('carjack', bail);
   HX.on('carshot', onCarShot); HX.on('driverhit', onDriverHit);
   HX.on('menu', () => { for (const b of BODIES.slice()) if (b.kind !== 'prop') dropBody(b); GEYSERS.length = 0; });
@@ -1751,7 +2377,7 @@ function frame(hx, dt){
   dt = Math.min(dt || 0, 0.05);
   if (!(dt > 0)) return;
   try { propsFrame(dt); } catch (e) { console.warn('props frame', e); }
-  try { stepBodies(dt); } catch (e) { console.warn('debris', e); }
+  try { stepBodies(G().paused ? 0 : dt * clamp(HX.timeScale === undefined ? 1 : HX.timeScale, 0, 1)); } catch (e) { console.warn('debris', e); }
   const g = G();
   if (g.phase === 'play') {
     for (const c of HX.cars) carFx(c, dt);
@@ -1777,7 +2403,7 @@ const seenThrow = new Set();
 function netRead(hx, x){
   if (Array.isArray(x.dd)) for (const id of x.dd) { const c = HX.cars.find((q) => q.id === id); if (c) { c.ai = c.ai || {}; c.ai.driverDead = true; } }
   if (Array.isArray(x.pb)) for (const [id, deg, sp] of x.pb) {
-    const p = PROPS[id | 0]; if (!p || p.state >= 2) continue;
+    const p = KEYS.get(id); if (!p || p.state >= 2) continue;
     const a = (+deg || 0) / 57.3, s = Math.max(3, +sp || 6);
     breakProp(p, Math.sin(a) * s, Math.cos(a) * s, s, null, p.x, p.z, true);
   }
@@ -1791,6 +2417,6 @@ function netRead(hx, x){
 window.HeistVehicles = {
   init, ready, frame, netWrite, netRead,
   // for tests and tuning
-  debug: { PERF, PROPS, BODIES, STATS, BASE, KM, GEYSERS, phys, statsFor, breakProp, propsNear, spotsList, resetPerf(){ for (const k in PERF) PERF[k] = 0; } }
+  debug: { PERF, PROPS, BODIES, SOL, KEYS, STATS, BASE, KM, GEYSERS, PK, phys, statsFor, breakProp, propsNear, spotsList, bodyBox, setLook, resetPerf(){ for (const k in PERF) PERF[k] = 0; } }
 };
 })();

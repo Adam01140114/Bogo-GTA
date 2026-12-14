@@ -219,7 +219,14 @@ function gable(g, cx, cz, w, d, y0, rise, yaw, hex, endHex){
   tri(g, [a[0], y0, a[1]], [e[0], y0, e[1]], [r0[0], y1, r0[1]], hex3(endHex || hex));
   tri(g, [b[0], y0, b[1]], [r1[0], y1, r1[1]], [c[0], y0, c[1]], hex3(endHex || hex));
 }
-// a low-poly tree (trunk + two blobs of leaves)
+// trees: a breakable prop (js/vehicles.js 'tree' / 'pine': felled by a hard enough hit, they fall and lie in the
+// way), its leaves tinted a little differently each; ptree puts one on the chunk's list (fillCell has no list of
+// its own: E._pp, like the mailboxes)
+const TINTS = [0xffffff, 0xeef8e6, 0xfaffee, 0xe2ecdc, 0xfff2dc, 0xe8f0ff, 0xf6ffe0];
+function ptree(x, z, s, pine, r){ (E._pp = E._pp || []).push([pine ? 'pine' : 'tree', x, z, r * TAU, { s, tint: TINTS[Math.floor(r * 977) % TINTS.length] }]); }
+// (the playground and anything else that wants open ground: no buildings, trees or props in these rectangles)
+function cleared(x, z){ for (const c of E.clear || []) if (x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1) return true; return false; }
+// a low-poly tree (trunk + two blobs of leaves): the scenery kind (deep forest)
 function tree(g, x, z, s, hex, pine){
   const tr = 0x6a4a2e;
   box(g, x, z, 0.35 * s, 0.35 * s, 0, 2.2 * s, 0, tr);
@@ -334,12 +341,26 @@ function lookBuild(ch){
         const town = st.style !== 'sb', yawIn = Math.atan2(uz * s, -ux * s);
         for (let q = 5; q < L2 - 3; q += 7) {
           const h = hash3(Math.floor(ax + ux * q) * 3 + s, Math.floor(az + uz * q), S(24));
-          const kind = q < 9 && h < 0.7 ? 'hydrant' : town ? (h < 0.12 ? 'bin' : h < 0.2 ? 'bench' : h < 0.26 ? 'newsBox' : h < 0.4 ? 'meter' : null) : (h < 0.1 ? 'bin' : null);
+          const dt0 = cellDistrict(Math.floor((ax + ux * q) / L), Math.floor((az + uz * q) / L)), down = dt0 === 'downtown', ind = dt0 === 'industrial';
+          const kind = q < 9 && h < 0.7 ? 'hydrant' : town ? (h < 0.1 ? 'bin' : h < 0.16 ? 'bench' : h < 0.21 ? 'newsBox' : h < 0.32 ? 'meter' : h < 0.35 ? 'boxes' : h < 0.385 ? 'dumpster' : h < 0.405 ? 'busStop' : h < 0.43 && down ? 'planter' : h < 0.445 && !ind ? 'stall' : h < 0.47 && ind ? 'crates' : null) : (h < 0.1 ? 'bin' : h < 0.13 ? 'boxes' : null);
           if (!kind) continue;
-          const lat = kind === 'meter' || kind === 'hydrant' ? st.half + 0.5 : st.half + 2.7, x = ax + ux * q - uz * lat * s, z = az + uz * q + ux * lat * s;
-          props.push([kind, x, z, kind === 'bench' ? yawIn : yawIn + Math.PI]);
+          const lat = kind === 'meter' || kind === 'hydrant' ? st.half + 0.5 : kind === 'dumpster' || kind === 'busStop' || kind === 'stall' ? st.half + 2.4 : st.half + 2.7, x = ax + ux * q - uz * lat * s, z = az + uz * q + ux * lat * s;
+          props.push([kind, x, z, kind === 'bench' || kind === 'busStop' || kind === 'stall' ? yawIn : kind === 'dumpster' ? yawIn + Math.PI : yawIn + Math.PI]);
         }
       }
+    }
+  }
+  // out of town: a billboard now and then along the fast roads (facing them), jersey barriers on a highway's shoulder
+  for (const r0 of own) {
+    const st = r0.st; if (st.bridge || (st.style !== 'hw' && st.style !== 'co')) continue;
+    const P = r0.pts;
+    for (let k = 0; k + 1 < P.length; k++) {
+      const a = P[k], b = P[k + 1], dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz); if (len < 30) continue;
+      const ux = dx / len, uz = dz / len, hsh = hash3(Math.floor(a.x), Math.floor(a.z), S(26));
+      const dd = cellDistrict(Math.floor((a.x + b.x) / 2 / L), Math.floor((a.z + b.z) / 2 / L)); if (dd === 'downtown' || dd === 'city' || dd === 'suburb') continue;
+      const s = hsh < 0.5 ? 1 : -1;
+      if (hsh < 0.3) { const q = len * 0.5, lat = st.half + 6, x = a.x + ux * q - uz * lat * s, z = a.z + uz * q + ux * lat * s; props.push(['billboard', x, z, Math.atan2(uz * s, -ux * s)]); }
+      else if (st.style === 'hw' && hsh > 0.82) { for (let n = 0; n < 3; n++) { const q = len * 0.35 + n * 3.05, lat = st.half + 1.0, x = a.x + ux * q - uz * lat * s, z = a.z + uz * q + ux * lat * s; props.push(['jersey', x, z, Math.atan2(ux, uz) + Math.PI / 2]); } }
     }
   }
   // the crossings: a patch of asphalt (and zebra crossings in town)
@@ -381,13 +402,14 @@ function lookBuild(ch){
   }
   // mailboxes at the kerb in front of the suburbs' houses
   for (const m of E._mail || []) props.push(m);
-  E._mail = [];
+  for (const m of E._pp || []) props.push(m);
+  E._mail = []; E._pp = [];
   // into the scene
   const meshes = [meshOf(g, E.mats.ground), meshOf(sol, E.mats.solid), meshOf(win, E.mats.walls), meshOf(wat, E.mats.water)].filter(Boolean);
   for (const m of meshes) { m.name = 'endless-' + ch.ci + ',' + ch.cj; HX.scene.add(m); }
   for (const b of boxes) b.h = HX.addBox(b.x0, b.x1, b.z0, b.z1, b.y1, 0);
   const ph = [];
-  if (HX.props && HX.props.add) for (const [kind, x, z, yaw] of props) { if (roadAt(x, z, 0.3)) continue; try { const h = HX.props.add(kind, x, z, yaw); if (h) ph.push(h); } catch (e) { /* nothing */ } }
+  if (HX.props && HX.props.add) for (const [kind, x, z, yaw, opts] of props) { if (roadAt(x, z, kind === 'tree' || kind === 'pine' || kind === 'shed' || kind === 'billboard' ? 1.2 : 0.3) || cleared(x, z) || wetAt(x, z)) continue; try { const h = HX.props.add(kind, x, z, yaw, opts); if (h) ph.push(h); } catch (e) { /* nothing */ } }
   for (const s of spots) { if (!roadAt(s.x, s.z, -1.5) || true) HX.parkSpots.push(s); }
   for (const lp of loops) E.spots.sidewalkLoops.push(lp);
   ch.look = { meshes, boxes, spots, loops, props: ph };
@@ -413,6 +435,7 @@ function fillCell(i, j, sol, win, boxes, loops){
   const d = cellDistrict(i, j), r = (k) => hash3(i * 7 + k, j * 13 - k, S(30));
   const cx = (i + 0.5) * L, cz = (j + 0.5) * L;
   if (wetAt(cx, cz)) return;
+  if (E.clear && E.clear.length) for (const c of E.clear) if (i * L < c.x1 && (i + 1) * L > c.x0 && j * L < c.z1 && (j + 1) * L > c.z0) return;
   if (d === 'downtown' || d === 'city') {
     const B = cellRect(i, j), w = B.x1 - B.x0, dd = B.z1 - B.z0; if (w < 10 || dd < 10) return;
     // the pavement loop round the block (people walk it)
@@ -438,6 +461,12 @@ function fillCell(i, j, sol, win, boxes, loops){
     box(sol, (x0 + x1) / 2, (z0 + z1) / 2, x1 - x0, z1 - z0, 0, h, 0, col, shadeHex(col, 0.7)); addCol(boxes, x0, x1, z0, z1, h);
     for (let k = 0; k < 3; k++) box(sol, x0 + 4 + k * 7, z0 - 0.05, 4, 0.2, 0.2, 4.2, 0, 0x5a5e66);
     if (w > 40) for (let k = 0; k < 4; k++) { const y = (k % 2) * 2.6, cxx = B.x1 - 7, czz = B.z0 + 5 + Math.floor(k / 2) * 3.2; box(sol, cxx, czz, 12, 2.6, y, y + 2.6, 0, pick([0xc8402e, 0x2f6ab0, 0x3a8a4a, 0xe0b030], r(50 + k))); if (k < 2) addCol(boxes, cxx - 6, cxx + 6, czz - 1.3, czz + 1.3, 5.2); }
+    const pp = E._pp = E._pp || [];
+    if (r(60) < 0.6) { for (let a = B.z0 + 4; a + 10 <= B.z1 - 2; a += 10) pp.push(['chainlink', B.x0 + 0.4, a + 5, Math.PI / 2, { len: 10 }]); }
+    if (r(61) < 0.6) { for (let a = B.x0 + 2; a + 10 <= B.x1 - 2; a += 10) pp.push(['chainlink', a + 5, B.z1 - 0.4, 0, { len: 10 }]); }
+    // the yard strip along the west side: whatever is lying about
+    const YARD = ['crates', 'crate', 'barrel', 'barrel', 'redBarrel', 'dumpster', 'boxes', 'jersey', 'crates'];
+    for (let k = 0; k < 6; k++) { if (r(70 + k) < 0.35) continue; const kind = YARD[Math.floor(r(80 + k) * YARD.length)], zz = z0 + 3 + k * ((z1 - z0 - 6) / 6); pp.push([kind, x0 - 1.6, zz, kind === 'dumpster' || kind === 'jersey' ? Math.PI / 2 : r(90 + k) * TAU]); if (kind === 'redBarrel' || kind === 'barrel') pp.push([r(95 + k) < 0.4 ? 'redBarrel' : 'barrel', x0 - 1.3, zz + 0.75, 0]); }
     return;
   }
   if (d === 'suburb') {
@@ -451,20 +480,27 @@ function fillCell(i, j, sol, win, boxes, loops){
       for (let k = 0; k < 3; k++) {
         const t = (k + 0.5) / 3, hx = sx ? (sx < 0 ? B.x0 + 7 : B.x1 - 7) : lerp(B.x0 + 6, B.x1 - 6, t), hz = sz ? (sz < 0 ? B.z0 + 7 : B.z1 - 7) : lerp(B.z0 + 6, B.z1 - 6, t);
         if (Math.abs(hx - mx) < 7 && Math.abs(hz - mz) < 7) continue;
-        if (r(60 + n) < 0.15) { tree(sol, hx, hz, 1 + r(70 + n) * 0.3, pick([0x4f9a3a, 0x5fa843, 0x6ab04a], r(80 + n))); addCol(boxes, hx - 0.3, hx + 0.3, hz - 0.3, hz + 0.3, 3); n++; continue; }
+        if (r(60 + n) < 0.15) { ptree(hx, hz, 1 + r(70 + n) * 0.3, false, r(80 + n)); n++; continue; }
         house(sol, boxes, hx, hz, sx ? (sx < 0 ? Math.PI / 2 : -Math.PI / 2) : (sz < 0 ? 0 : Math.PI), r(90 + n));
+        // the front garden: a picket fence along the pavement, a bush or two; out the back now and then a shed
+        const pp = E._pp = E._pp || [], ex = sx ? (sx < 0 ? B.x0 + 0.6 : B.x1 - 0.6) : hx, ez = sz ? (sz < 0 ? B.z0 + 0.6 : B.z1 - 0.6) : hz;
+        if (r(130 + n) < 0.55) pp.push(['fence', ex, ez, sx ? Math.PI / 2 : 0, { len: 8 }]);
+        if (r(140 + n) < 0.7) { const o = (r(150 + n) - 0.5) * 7, d = 2.2 + r(160 + n) * 1.5; pp.push(['bush', sx ? ex - sx * d : ex + o, sz ? ez - sz * d : ez + o, r(170 + n) * TAU, { s: 0.8 + r(175 + n) * 0.5, tint: TINTS[Math.floor(r(180 + n) * 7)] }]); }
+        if (r(190 + n) < 0.22) { const d = 14.5; pp.push(['shed', sx ? (sx < 0 ? B.x0 + d : B.x1 - d) : hx + 2, sz ? (sz < 0 ? B.z0 + d : B.z1 - d) : hz + 2, (sx ? (sx < 0 ? -Math.PI / 2 : Math.PI / 2) : (sz < 0 ? Math.PI : 0))]); }
         if (r(95 + n) < 0.75) { const mx2 = sx ? hx + sx * -1 * -1 * (sx < 0 ? -5.6 : 5.6) : hx + 2, mz2 = sz ? hz + (sz < 0 ? -5.6 : 5.6) : hz + 2; (E._mail = E._mail || []).push(['mailbox', sx ? (sx < 0 ? B.x0 - 1.2 : B.x1 + 1.2) : hx + 2.5, sz ? (sz < 0 ? B.z0 - 1.2 : B.z1 + 1.2) : hz + 2.5, sx ? (sx < 0 ? -Math.PI / 2 : Math.PI / 2) : (sz < 0 ? Math.PI : 0)]); void mx2; void mz2; }
         n++;
       }
     }
-    for (let k = 0; k < 2; k++) { const tx = mx + (r(100 + k) - 0.5) * 10, tz = mz + (r(110 + k) - 0.5) * 10; tree(sol, tx, tz, 1.1, pick([0x4f9a3a, 0x3f8a3a], r(120 + k))); addCol(boxes, tx - 0.3, tx + 0.3, tz - 0.3, tz + 0.3, 3); }
+    for (let k = 0; k < 2; k++) { const tx = mx + (r(100 + k) - 0.5) * 10, tz = mz + (r(110 + k) - 0.5) * 10; ptree(tx, tz, 1.1, false, r(120 + k)); }
     return;
   }
   if (d === 'forest') {
     for (let k = 0; k < 22; k++) {
       const x = i * L + 4 + r(200 + k) * (L - 8), z = j * L + 4 + r(300 + k) * (L - 8);
       if (roadAt(x, z, 3) || wetAt(x, z) || nearOwnRoad(i, j, x, z, 3.5)) continue;
-      const pine = r(400 + k) < 0.6; tree(sol, x, z, 0.9 + r(500 + k) * 0.6, pine ? pick([0x2f5a30, 0x3a6a38], r(600 + k)) : pick([0x4f8a3a, 0x5a9a40], r(600 + k)), pine);
+      const pine = r(400 + k) < 0.6, sc = 0.9 + r(500 + k) * 0.6;
+      if (nearOwnRoad(i, j, x, z, 22)) { ptree(x, z, sc, pine, r(600 + k)); continue; }
+      tree(sol, x, z, sc, pine ? pick([0x2f5a30, 0x3a6a38], r(600 + k)) : pick([0x4f8a3a, 0x5a9a40], r(600 + k)), pine);
       addCol(boxes, x - 0.35, x + 0.35, z - 0.35, z + 0.35, 4);
     }
     return;
@@ -476,12 +512,27 @@ function fillCell(i, j, sol, win, boxes, loops){
       box(sol, x, z, 12, 9, 0, 6, 0, 0xb8432e); gable(sol, x, z, 12, 9, 6, 3.5, 0, 0x5a3a2e, 0xb8432e); addCol(boxes, x - 6, x + 6, z - 4.5, z + 4.5, 6);
       box(sol, x, z - 4.55, 3, 0.1, 0, 4, 0, 0xf2efe6);
       if (r(4) < 0.6) { const sx = x + 9, sz = z; cyl(sol, sx, sz, 2.2, 0, 11, 0xc8ccd2); cone(sol, sx, sz, 2.4, 11, 13, 0x9aa0a8); addCol(boxes, sx - 2.2, sx + 2.2, sz - 2.2, sz + 2.2, 11); }
+      // by the barn door: crates, drums (one in five of them red), a shed
+      const pp = E._pp = E._pp || [];
+      if (r(5) < 0.7) pp.push([r(6) < 0.5 ? 'crates' : 'crate', x - 3.5, z - 6.2, r(7) * 0.4]);
+      if (r(8) < 0.6) for (let k = 0; k < 3; k++) pp.push([r(9 + k) < 0.2 ? 'redBarrel' : 'barrel', x + 2.4 + k * 0.7, z - 6 - (k % 2) * 0.6, 0]);
+      if (r(12) < 0.4) pp.push(['shed', x - 9, z + 2, Math.PI / 2]);
     }
   }
   for (let k = 0; k < 5; k++) {
     const x = i * L + r(700 + k) * L, z = j * L + (k % 2 ? 2 : L - 2);
     if (roadAt(x, z, 3) || nearOwnRoad(i, j, x, z, 4) || wetAt(x, z)) continue;
-    tree(sol, x, z, 1 + r(800 + k) * 0.4, pick([0x4f9a3a, 0x5fa843], r(900 + k))); addCol(boxes, x - 0.3, x + 0.3, z - 0.3, z + 0.3, 3);
+    ptree(x, z, 1 + r(800 + k) * 0.4, false, r(900 + k));
+  }
+  // rail fences along the roads round the field, with gaps (gates)
+  const B = cellRect(i, j), pp = E._pp = E._pp || [];
+  for (const [st, side] of [[edgeStyle(i, j, 0), 'n'], [edgeStyle(i, j + 1, 0), 's'], [edgeStyle(i, j, 1), 'w'], [edgeStyle(i + 1, j, 1), 'e']]) {
+    if (!st || r(1000 + side.charCodeAt(0)) > 0.5) continue;
+    const alongX = side === 'n' || side === 's', a0 = alongX ? B.x0 + 3 : B.z0 + 3, a1 = alongX ? B.x1 - 3 : B.z1 - 3;
+    for (let a = a0; a + 9.6 <= a1; a += 14.4) {
+      const c = a + 4.8, x = alongX ? c : side === 'w' ? B.x0 + 0.3 : B.x1 - 0.3, z = alongX ? (side === 'n' ? B.z0 + 0.3 : B.z1 - 0.3) : c;
+      if (!wetAt(x, z) && !roadAt(x, z, 1.2)) pp.push(['rail', x, z, alongX ? 0 : Math.PI / 2, { len: 9.6 }]);
+    }
   }
 }
 // near one of the roads round this cell (computed, not from the graph: it may not be loaded yet)
@@ -526,7 +577,8 @@ function house(sol, boxes, x, z, yaw, r){
 function parkCell(B, sol, boxes){
   const cx = (B.x0 + B.x1) / 2, cz = (B.z0 + B.z1) / 2;
   flat(sol, B.x0, B.z0, B.x1, B.z1, 0.05, 0x6fa54e);
-  for (let k = 0; k < 6; k++) { const a = k / 6 * TAU, x = cx + Math.cos(a) * 12, z = cz + Math.sin(a) * 12; tree(sol, x, z, 1.2, k % 2 ? 0x4f9a3a : 0x5fa843); addCol(boxes, x - 0.3, x + 0.3, z - 0.3, z + 0.3, 3); }
+  for (let k = 0; k < 6; k++) { const a = k / 6 * TAU, x = cx + Math.cos(a) * 12, z = cz + Math.sin(a) * 12; ptree(x, z, 1.2, false, k / 6 + 0.05); const bx = cx + Math.cos(a + 0.5) * 7, bz = cz + Math.sin(a + 0.5) * 7; (E._pp = E._pp || []).push(['bush', bx, bz, a, { s: 0.9 + (k % 3) * 0.15, tint: TINTS[k % TINTS.length] }]); }
+  (E._pp = E._pp || []).push(['bench', cx + 5, cz, Math.PI / 2], ['bench', cx - 5, cz, -Math.PI / 2], ['planter', cx, cz + 5.5, 0], ['planter', cx, cz - 5.5, 0]);
   cyl(sol, cx, cz, 3, 0, 0.6, 0xc8c4b8); cyl(sol, cx, cz, 0.4, 0.6, 2.2, 0xc8c4b8);
 }
 function lookDrop(ch){
@@ -620,6 +672,7 @@ window.HeistEndless = {
     HX.ENDLESS = {
       E, get seed(){ return E.seed; }, setSeed(s){ reseed(s); }, urban, cellDistrict, wetAt, roadAt, latPos, edgeStyle, L, CW,
       districtAt: (x, z) => cellDistrict(Math.floor(x / L), Math.floor(z / L)), stream: () => stream(true),
+      keepClear(rect){ (E.clear = E.clear || []).push(rect); }, cleared,
       // a good place to start: a town street near (x, z), a point on its lane and the way along it
       startAt(x, z){
         stream(true);
@@ -662,5 +715,7 @@ function reseed(s){
   E.chunks.clear(); E.lat.clear(); E.eidx.clear(); E.sig.length = 0;
   HX.roads.nodes.length = 0; HX.roads.edges.length = 0; bump();
   E.seed = s || (Math.floor(Math.random() * 1e6) + 1);
+  // a new world for a new run: what broke in the last one is forgotten (js/destruct.js)
+  if (HX.DESTR && HX.DESTR.resetRun) HX.DESTR.resetRun();
 }
 })();

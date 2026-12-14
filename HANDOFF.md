@@ -93,7 +93,8 @@ The tests in `tools/` start their own server on a free port (see §7).
 |---|---|
 | `index.html` | core — one owner at a time (the lead) |
 | `js/world.js`, `js/worldlook.js`, `js/regions.js`, `js/city.js` | the big world (layout, look, regions) + the town |
-| `js/vehicles.js`, `js/cars.js` | physics, collisions, props, bikes, traffic, vehicle models |
+| `js/vehicles.js`, `js/cars.js` | physics, collisions, props (kinds, geometry, how each breaks), debris bodies and solid debris, bikes, traffic, vehicle models |
+| `js/destruct.js` | destruction above the physics: config and quality presets, materials, severity, the impact effects and sounds, the run's memory of what broke, damage zones, rollovers, explosive drums, tyre marks, the damage HUD, destruction points, settings, the overlay (F10) and the playground (`?playground`) (`HX.DESTR`; see [`DESTRUCTION.md`](DESTRUCTION.md)) |
 | `js/police.js` | wanted level, search area, helicopter, police AI |
 | `js/pursuit.js` | how the chase feels: config and presets, driver personalities, stuck recovery, separation, pacing, prediction, obstacle probing, telemetry. Steers nothing — see [`PURSUIT.md`](PURSUIT.md) |
 | `js/pursuitdebug.js` | the pursuit overlay (F9, or `?debug=pursuit`); renders nothing while closed |
@@ -289,6 +290,20 @@ Everything below is committed on `main` and checked with the headless tests in `
   index.html updateCam) on impacts of 12+: (impact - 8) / 30, up to 0.95. The combo meter reads `HX.RUN.combo` /
   `comboT` (sent to the guest in `x.run`); speed lines are a half-resolution canvas per view from 30 m/s (and on
   nitro); run.js fires 'nearmiss' {car, other}.
+- Destruction (js/destruct.js + the props and debris in js/vehicles.js, December 14; the whole system is in
+  DESTRUCTION.md): breaking is by energy (a kind's `brk` is the speed a 1300 kg car breaks it at, so buses break
+  things at a crawl); damage adds up; heavy things (dumpster, jersey, planter) slide; structures (bus shelter,
+  billboard, shed) go in steps by swapping looks (`setLook`, `KM` keyed by look: 'busStop~1'); trees are props in
+  the endless world except deep forest; solid debris collides with cars both ways and rests as a soft box
+  (`b.soft`: skipped by `worldHit`, seen by traffic's look-ahead and the police probe). Every prop has a stable key
+  (`kind@x,z`, quarter metres) used for the run's records and online (`x.pb` carries keys now, not indices);
+  `PROPS` is compacted on removal (it used to grow forever in the endless world). Traps met: every prop InstancedMesh
+  must have `instanceColor` (they share one material; a shader built for instance colours on a mesh without them
+  throws 'isInterleavedBufferAttribute' in three r128); a wide box resting on four corners rocks forever unless
+  damped when nearly still (`integrateBody`); `breakProp`'s helpers that report themselves (`squashProp`,
+  `looseHeavy`) must not be reported again (`told`).
+- The heap creeps about 1.3-1.6 MB per run restart (25 restarts, after a forced GC: 36 -> 77 MB on main before the
+  destruction work, 37 -> 68 MB after). Not found yet; not destruction's (it was there before).
 - Online in the endless world was broken until December 10: the guest's page threw on every world message
   (`applyWorld` showed the bank's cash bags, which the endless world doesn't have), so nothing after it synced.
   Fixed; tools/chaos.test.js now covers online play in the endless world.
@@ -310,6 +325,11 @@ the hand-made one and the bank job) and plays as an escape run (js/run.js); see 
 tanks, gunships, airstrikes and total war (js/chaos.js; see §5 "The crazier levels").
 **Stage 4 done (December 12, "Implement what's next"):** juice: crash shake and hit-stop, takedowns, slow motion
 on your wreck, the combo meter, speed lines, the near-miss whoosh (js/juice.js; see §5 "Juice").
+**Destruction done (December 14, the owner's "Premium Destruction, Collision Physics, and Environmental
+Interaction" brief):** materials, categories, energy-based breaking with damage that adds up, structures in steps,
+trees that fall, heavy things that slide, solid debris cars hit and drivers see, chain reactions, explosive drums,
+damage zones and the damage HUD, rollovers, tyre marks, the run's memory, settings, the overlay and the playground
+(js/destruct.js; DESTRUCTION.md).
 **Stage 3 done (December 12, the owner asked "What's next"; I picked pickups and ramps, since from level 9 a
 damaged car had no way back):** repair, nitro, shield and cash power-ups, cash trails, ramps with flights, slow
 motion and points (js/pickups.js; see §5 "Pickups and ramps"). Next, in order: difficulty tuning from real play; a garage of unlockable vehicles; landmarks and more district looks (docks,
@@ -381,6 +401,10 @@ The owner's list from December 9 (in this order):
     (banner, slow motion, +50) and a police car wrecked by something else (none), your wreck, the combo meter, speed
     lines (fast, slow, nitro), a near miss's whoosh, and online (no slow motion on either page, the guest's takedown)
     (about 3 min; screenshots tools/.out/juice-*.png).
+  - `node tools/destruct.test.js`: the destruction brief's mandatory scenarios on three pages (the playground's
+    controlled hits; the endless world's memory, traffic, police and top level; 25 restarts) (about 8 min;
+    screenshots tools/.out/destruct-*.png); `node tools/destruct-soak.js [minutes]` the long session (30 min by
+    default); `node tools/destruct-probe.js` before/after numbers. See DESTRUCTION.md.
   - `node tools/events.test.js`: the clock (density, mix, parking, people), every event's whole story in ordinary
     traffic, roadworks staged in town and the country (everyone through, no crashes, the lights take turns), a bus at
     its stop, trips, parking and pull-outs (about 9 min; screenshots tools/.out/events-*.png).
