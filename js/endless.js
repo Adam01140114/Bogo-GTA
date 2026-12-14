@@ -55,7 +55,33 @@ function riverAt(x, z){
   return Math.abs(n - 0.5) < 0.022 + vnoise(x / 200, z / 200, S(7)) * 0.012;
 }
 function lakeAt(x, z){ return urban(x, z) < 0.42 && fbm(x / 420, z / 420, S(8)) > 0.7; }
-function wetAt(x, z){ if (x * x + z * z < 260 * 260) return false; return riverAt(x, z) || lakeAt(x, z); }
+function wetAt(x, z){ if (x * x + z * z < 260 * 260) return false; return riverAt(x, z) || lakeAt(x, z) || seaAt(x, z); }
+
+// ---------------------------------------------------------------- the big regions (WORLD.md): desert, snow, the coast
+// Two fields far larger than any district - warmth (hot and dry: desert; cold: snow) and the sea - each with its own
+// seed stream. The start (inside ~800 m) is always temperate dry land; regions fade in over a few hundred metres,
+// so their edges follow the fields, never the chunks. Districts keep their names (js/wanted.js, traffic and the
+// police read them): a region changes how a district looks and what grows there, not what it is.
+const sstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const away = (x, z) => sstep(800, 1500, Math.hypot(x, z));
+const warmth = (x, z) => fbm(x / 2600, z / 2600, S(40)) * 0.82 + vnoise(x / 640, z / 640, S(41)) * 0.18;
+const CLIM = { desert: [0.585, 0.635], snow: [0.415, 0.365], sea: 0.655, beach: 0.032 };
+function biomeW(x, z){
+  const a = away(x, z); if (a <= 0) return { desert: 0, snow: 0 };
+  const w = warmth(x, z);
+  return { desert: sstep(CLIM.desert[0], CLIM.desert[1], w) * a, snow: sstep(CLIM.snow[0], CLIM.snow[1], w) * a };
+}
+// the sea: one coastline, continuous across the world (never within ~800 m of the start)
+const seaV = (x, z) => fbm(x / 3400, z / 3400, S(42)) + vnoise(x / 520, z / 520, S(43)) * 0.05 - (1 - away(x, z)) * 0.45;
+function seaAt(x, z){ return seaV(x, z) > CLIM.sea; }
+function beachW(x, z){ const v = seaV(x, z); return v > CLIM.sea ? 1 : sstep(CLIM.sea - CLIM.beach, CLIM.sea - CLIM.beach * 0.35, v); }
+// one word for a place: sea, beach, desert, snow or temperate
+function biomeAt(x, z){
+  if (seaAt(x, z)) return 'sea';
+  if (beachW(x, z) > 0.5) return 'beach';
+  const w = biomeW(x, z);
+  return w.desert > 0.5 ? 'desert' : w.snow > 0.5 ? 'snow' : 'temperate';
+}
 
 // ---------------------------------------------------------------- the lattice
 function nodeDistrict(i, j){
@@ -91,11 +117,17 @@ function edgeStyle(i, j, dir){
   else if (dd === 'suburb') st = col || hash3(i * 3 + dir, j, S(13)) < 0.5 ? SB : null;
   else st = col && hash3(i * 3 + dir, j, S(14)) < 0.3 ? CL : null;
   if (!st) return null;
+  // (a winding country road near the coast: none of its bends may reach the sea either)
+  if (st.kind === 'country' && beachW(mx0(i, j, dir).x, mx0(i, j, dir).z) > 0) for (const p of edgePts(i, j, dir, st)) if (seaAt(p.x, p.z)) return null;
   // over water: only the bigger roads, on bridges
   const a = latPos(i, j), b = dir === 0 ? latPos(i + 1, j) : latPos(i, j + 1);
-  if (wetAt((a.x + b.x) / 2, (a.z + b.z) / 2) || wetAt(a.x, a.z) || wetAt(b.x, b.z)) { if (!art && !(col && hash3(i, j * 3 + dir, S(15)) < 0.4)) return null; return Object.assign({}, st, { bridge: true }); }
+  const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2;
+  // (never out into the sea, not even on a bridge)
+  if (seaAt(a.x, a.z) || seaAt(b.x, b.z) || seaAt(mx, mz) || seaAt((a.x + mx) / 2, (a.z + mz) / 2) || seaAt((b.x + mx) / 2, (b.z + mz) / 2)) return null;
+  if (wetAt(mx, mz) || wetAt(a.x, a.z) || wetAt(b.x, b.z)) { if (!art && !(col && hash3(i, j * 3 + dir, S(15)) < 0.4)) return null; return Object.assign({}, st, { bridge: true }); }
   return st;
 }
+function mx0(i, j, dir){ const a = latPos(i, j), b = dir === 0 ? latPos(i + 1, j) : latPos(i, j + 1); return { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 }; }
 // the road's shape: straight in town, winding a little out of it
 function edgePts(i, j, dir, st){
   const a = latPos(i, j), b = dir === 0 ? latPos(i + 1, j) : latPos(i, j + 1);
@@ -223,7 +255,16 @@ function gable(g, cx, cz, w, d, y0, rise, yaw, hex, endHex){
 // way), its leaves tinted a little differently each; ptree puts one on the chunk's list (fillCell has no list of
 // its own: E._pp, like the mailboxes)
 const TINTS = [0xffffff, 0xeef8e6, 0xfaffee, 0xe2ecdc, 0xfff2dc, 0xe8f0ff, 0xf6ffe0];
-function ptree(x, z, s, pine, r){ (E._pp = E._pp || []).push([pine ? 'pine' : 'tree', x, z, r * TAU, { s, tint: TINTS[Math.floor(r * 977) % TINTS.length] }]); }
+// (by region: cacti in the desert, frosted pines in the snow, nothing on the beach)
+const FROST = [0xeef4f8, 0xe2ecf2, 0xf6f9fb];
+function ptree(x, z, s, pine, r){
+  const b = biomeAt(x, z);
+  if (b === 'beach' || b === 'sea') return;
+  if (b === 'desert') { if (r < 0.45) (E._pp = E._pp || []).push(['cactus', x, z, r * TAU, { s: 0.8 + s * 0.35, tint: TINTS[Math.floor(r * 977) % TINTS.length] }]); return; }
+  if (b === 'snow') { (E._pp = E._pp || []).push(['pine', x, z, r * TAU, { s, tint: FROST[Math.floor(r * 977) % FROST.length] }]); return; }
+  ptree0(x, z, s, pine, r);
+}
+function ptree0(x, z, s, pine, r){ (E._pp = E._pp || []).push([pine ? 'pine' : 'tree', x, z, r * TAU, { s, tint: TINTS[Math.floor(r * 977) % TINTS.length] }]); }
 // (the playground and anything else that wants open ground: no buildings, trees or props in these rectangles)
 function cleared(x, z){ for (const c of E.clear || []) if (x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1) return true; return false; }
 // a low-poly tree (trunk + two blobs of leaves): the scenery kind (deep forest)
@@ -279,6 +320,22 @@ const MID = [0xe8a87c, 0xd9826e, 0xf0d58a, 0xa8c8b0, 0xc8a8d8, 0xf2efe6, 0xe8c0a
 const HOUSE = [0xf2e6d0, 0xe8d4b0, 0xc8d8e8, 0xf0c8b8, 0xd8e8c8, 0xfaf4e8, 0xe8c8a0, 0xb8c8d8];
 const ROOF = [0x8a3a2e, 0x5a4a44, 0x3e4a5a, 0x7a5a3a, 0x9a4a36];
 const pick = (a, r) => a[Math.floor(r * a.length) % a.length];
+const SAND = [0xe2c48a, 0xdcbb7e, 0xe8cf98, 0xd6b47a], SNOWG = [0xf0f4f7, 0xe5ecf2, 0xeaf0f5], BEACHC = [0xf1e0b0, 0xedd9a2, 0xf4e6bc];
+const ADOBE = [0xe0b48a, 0xd8a070, 0xeac8a0, 0xc88a60, 0xf0d8b8], TERRA = [0xc0603a, 0xb0502e, 0xd07a4a];
+function mixHex(a, b, t){
+  t = Math.round(clamp(t, 0, 1) * 8) / 8; if (t <= 0) return a; if (t >= 1) return b;     // (eighths: a bounded set of colours)
+  const ch = (s) => Math.round(((a >> s) & 255) + (((b >> s) & 255) - ((a >> s) & 255)) * t);
+  return (ch(16) << 16) | (ch(8) << 8) | ch(0);
+}
+// a ground colour, pulled toward the region's: fully in the country, less in town (dusty or snowy streets' edges)
+function regionTint(col, x, z, d){
+  const w = biomeW(x, z), bw = beachW(x, z), k = d === 'downtown' ? 0.22 : d === 'city' || d === 'industrial' ? 0.5 : 1;
+  const r = hash3(Math.floor(x / 8), Math.floor(z / 8), S(44));
+  if (w.desert > 0.02) col = mixHex(col, pick(SAND, r), w.desert * k);
+  if (w.snow > 0.02) col = mixHex(col, pick(SNOWG, r), w.snow * k);
+  if (bw > 0.02) col = mixHex(col, pick(BEACHC, r), bw);
+  return col;
+}
 
 // the chunk's look: ground (and water), roads and pavements, buildings, trees; its colliders, parking, pavement loops
 function lookBuild(ch){
@@ -293,8 +350,9 @@ function lookBuild(ch){
     for (let a = 0; a < L; a += Q) for (let b = 0; b < L; b += Q) {
       const x0 = i * L + a, z0 = j * L + b, x1 = x0 + Q, z1 = z0 + Q, cx = x0 + Q / 2, cz = z0 + Q / 2;
       if (wetAt(cx, cz)) {
+        const sea = seaAt(cx, cz);
         flat(wat, x0, z0, x1, z1, -0.7, 0xffffff);
-        flat(g, x0, z0, x1, z1, -2.2, 0x6a5a40);
+        flat(g, x0, z0, x1, z1, -2.2, sea ? 0xc8b48a : 0x6a5a40);
         // banks where the land is
         if (!wetAt(cx - Q, cz)) quad(g, [x0, -2.2, z0], [x0, -2.2, z1], [x0, 0, z1], [x0, 0, z0], PAL.bank);
         if (!wetAt(cx + Q, cz)) quad(g, [x1, 0, z0], [x1, 0, z1], [x1, -2.2, z1], [x1, -2.2, z0], PAL.bank);
@@ -304,7 +362,7 @@ function lookBuild(ch){
       }
       let col = pick(pal, hash3(Math.floor(x0 / Q), Math.floor(z0 / Q), S(21)));
       if (stripe) col = pick(PAL.farm, hash3(stripe === 'x' ? Math.floor(x0 / 16) : i, stripe === 'z' ? Math.floor(z0 / 16) : j, S(22)));
-      flat(g, x0, z0, x1, z1, 0, col);
+      flat(g, x0, z0, x1, z1, 0, regionTint(col, cx, cz, d));
     }
   }
   // roads (owned: the chunk's nodes' east and south roads)
@@ -400,6 +458,17 @@ function lookBuild(ch){
       if (!roadAtPts(x, z, own)) props.push(['stopSign', x, z, Math.atan2(ax, az)]);
     }
   }
+  // a road that ends at the coast ends at an overlook: a rail across its end and a lamp, the sea beyond
+  for (let i = i0; i < i0 + CC; i++) for (let j = j0; j < j0 + CC; j++) {
+    const arms = [[edgeStyle(i, j, 0), 1, 0], [edgeStyle(i - 1, j, 0), -1, 0], [edgeStyle(i, j, 1), 0, 1], [edgeStyle(i, j - 1, 1), 0, -1]].filter((a) => a[0]);
+    if (arms.length !== 1) continue;
+    const p = latPos(i, j), [st, ax, az] = arms[0];
+    if (!(beachW(p.x, p.z) > 0.02) && !seaAt(p.x - ax * 60, p.z - az * 60)) continue;
+    const d = st.half + 2.2, ex = p.x - ax * d, ez = p.z - az * d;
+    for (const o of [-1, 1]) props.push(['rail', ex + az * o * 4.8, ez + ax * o * 4.8, ax ? Math.PI / 2 : 0, { len: 9.6 }]);
+    props.push(['lamp', ex + az * (st.half + 1.5) + ax * 1.5, ez + ax * (st.half + 1.5) + az * 1.5, Math.atan2(-ax, -az)]);
+    E.stats.overlooks = (E.stats.overlooks || 0) + 1;
+  }
   // mailboxes at the kerb in front of the suburbs' houses
   for (const m of E._mail || []) props.push(m);
   for (const m of E._pp || []) props.push(m);
@@ -409,7 +478,9 @@ function lookBuild(ch){
   for (const m of meshes) { m.name = 'endless-' + ch.ci + ',' + ch.cj; HX.scene.add(m); }
   for (const b of boxes) b.h = HX.addBox(b.x0, b.x1, b.z0, b.z1, b.y1, 0);
   const ph = [];
-  if (HX.props && HX.props.add) for (const [kind, x, z, yaw, opts] of props) { if (roadAt(x, z, kind === 'tree' || kind === 'pine' || kind === 'shed' || kind === 'billboard' ? 1.2 : 0.3) || cleared(x, z) || wetAt(x, z)) continue; try { const h = HX.props.add(kind, x, z, yaw, opts); if (h) ph.push(h); } catch (e) { /* nothing */ } }
+  if (HX.props && HX.props.add) for (const [kind, x, z, yaw, opts] of props) { if (roadAt(x, z, kind === 'tree' || kind === 'pine' || kind === 'shed' || kind === 'billboard' ? 1.2 : 0.3) || cleared(x, z) || wetAt(x, z)) continue;
+    // (a long one - a fence, a rail - is made of segments: both its ends must be dry too, or it runs into a river)
+    if (opts && opts.len > 2) { const hl = opts.len / 2, cs = Math.cos(yaw || 0), sn = Math.sin(yaw || 0); if (wetAt(x + cs * hl, z - sn * hl) || wetAt(x - cs * hl, z + sn * hl)) continue; } try { const h = HX.props.add(kind, x, z, yaw, opts); if (h) ph.push(h); } catch (e) { /* nothing */ } }
   for (const s of spots) { if (!roadAt(s.x, s.z, -1.5) || true) HX.parkSpots.push(s); }
   for (const lp of loops) E.spots.sidewalkLoops.push(lp);
   ch.look = { meshes, boxes, spots, loops, props: ph };
@@ -436,6 +507,11 @@ function fillCell(i, j, sol, win, boxes, loops){
   const cx = (i + 0.5) * L, cz = (j + 0.5) * L;
   if (wetAt(cx, cz)) return;
   if (E.clear && E.clear.length) for (const c of E.clear) if (i * L < c.x1 && (i + 1) * L > c.x0 && j * L < c.z1 && (j + 1) * L > c.z0) return;
+  // by the sea: a beach, never buildings (the coast's edge moves through the cell)
+  // (in town the buildings go right down to the beach: a waterfront; out of it the sand starts further back)
+  if (beachW(cx, cz) > (d === 'farm' || d === 'forest' ? 0.35 : 0.85) || seaAt(i * L, j * L) || seaAt((i + 1) * L, (j + 1) * L) || seaAt((i + 1) * L, j * L) || seaAt(i * L, (j + 1) * L)) { beachCell(i, j, sol, boxes, r); return; }
+  const bio = biomeAt(cx, cz);
+  if (d === 'forest' && bio === 'desert') { badlands(i, j, sol, boxes, r); return; }
   if (d === 'downtown' || d === 'city') {
     const B = cellRect(i, j), w = B.x1 - B.x0, dd = B.z1 - B.z0; if (w < 10 || dd < 10) return;
     // the pavement loop round the block (people walk it)
@@ -500,10 +576,19 @@ function fillCell(i, j, sol, win, boxes, loops){
       if (roadAt(x, z, 3) || wetAt(x, z) || nearOwnRoad(i, j, x, z, 3.5)) continue;
       const pine = r(400 + k) < 0.6, sc = 0.9 + r(500 + k) * 0.6;
       if (nearOwnRoad(i, j, x, z, 22)) { ptree(x, z, sc, pine, r(600 + k)); continue; }
-      tree(sol, x, z, sc, pine ? pick([0x2f5a30, 0x3a6a38], r(600 + k)) : pick([0x4f8a3a, 0x5a9a40], r(600 + k)), pine);
+      tree(sol, x, z, sc, bio === 'snow' ? pick([0xe4ecf1, 0x6f8f78, 0xd8e4ea], r(600 + k)) : pine ? pick([0x2f5a30, 0x3a6a38], r(600 + k)) : pick([0x4f8a3a, 0x5a9a40], r(600 + k)), pine || bio === 'snow');
       addCol(boxes, x - 0.35, x + 0.35, z - 0.35, z + 0.35, 4);
     }
     return;
+  }
+  // the desert's fields are scrub: boulders and cacti scattered across them, not crops
+  if (bio === 'desert') {
+    for (let k = 0; k < 7; k++) {
+      const x = i * L + 4 + r(2200 + k) * (L - 8), z = j * L + 4 + r(2210 + k) * (L - 8);
+      if (roadAt(x, z, 3) || nearOwnRoad(i, j, x, z, 4) || wetAt(x, z)) continue;
+      if (k < 3) { const s = 0.6 + r(2220 + k) * 1.1; blob(sol, x, z, s, s * 0.6, pick(ROCK, r(2230 + k))); addCol(boxes, x - s * 0.7, x + s * 0.7, z - s * 0.7, z + s * 0.7, s * 1.2); }
+      else (E._pp = E._pp || []).push(['cactus', x, z, r(2240 + k) * TAU, { s: 0.85 + r(2250 + k) * 0.5, tint: TINTS[Math.floor(r(2260 + k) * 7)] }]);
+    }
   }
   // farm: now and then a farmhouse and barn and a silo; trees along the hedges
   if (r(1) < 0.3) {
@@ -547,6 +632,62 @@ function nearOwnRoad(i, j, x, z, pad){
   }
   return false;
 }
+// a beach: parasols and towels in clusters, a lifeguard tower facing the water, now and then a snack shack
+const TOWEL = [0xd8342a, 0x2f7ad8, 0xf2c94a, 0x5ab04a, 0xe86aa8, 0xf4f1ea];
+function beachCell(i, j, sol, boxes, r){
+  const pp = E._pp = E._pp || [];
+  for (let k = 0; k < 7; k++) {
+    const x = i * L + 6 + r(1200 + k) * (L - 12), z = j * L + 6 + r(1300 + k) * (L - 12);
+    if (wetAt(x, z) || roadAt(x, z, 4) || nearOwnRoad(i, j, x, z, 5) || beachW(x, z) < 0.4) continue;
+    pp.push(['parasol', x, z, r(1400 + k) * TAU, { tint: pick([0xffffff, 0xfff0e0, 0xe8f4ff], r(1500 + k)) }]);
+    const a = r(1600 + k) * TAU, tx = x + Math.cos(a) * 1.6, tz = z + Math.sin(a) * 1.6;
+    box(sol, tx, tz, 0.9, 1.8, 0.02, 0.05, a, pick(TOWEL, r(1700 + k)));
+  }
+  // the lifeguard tower: on stilts, its hut and its flag (static: it's tall, and stands in the sand)
+  if (r(1800) < 0.45) {
+    const x = (i + 0.5) * L + (r(1801) - 0.5) * 20, z = (j + 0.5) * L + (r(1802) - 0.5) * 20;
+    if (!wetAt(x, z) && !roadAt(x, z, 6) && !nearOwnRoad(i, j, x, z, 8)) {
+      for (const [ox, oz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) box(sol, x + ox * 1.1, z + oz * 1.1, 0.2, 0.2, 0, 3, 0, 0xf4f1ea);
+      box(sol, x, z, 2.8, 2.8, 3, 3.2, 0, 0xe8e4dc); box(sol, x, z, 2.4, 2.4, 3.2, 5.2, 0, 0xd8342a); box(sol, x, z, 3.0, 3.0, 5.2, 5.5, 0, 0xf4f1ea);
+      box(sol, x + 1.3, z, 0.08, 0.08, 5.5, 7.5, 0, 0x8a8e96); box(sol, x + 1.75, z, 0.8, 0.04, 6.9, 7.4, 0, 0xd8342a);
+      addCol(boxes, x - 1.3, x + 1.3, z - 1.3, z + 1.3, 5.5);
+    }
+  }
+  // a snack shack: blue, a yellow awning, a crate and a bin by it
+  if (r(1900) < 0.18) {
+    const x = (i + 0.5) * L + (r(1901) - 0.5) * 24, z = (j + 0.5) * L + (r(1902) - 0.5) * 24;
+    if (!wetAt(x, z) && !roadAt(x, z, 9) && !nearOwnRoad(i, j, x, z, 11) && beachW(x, z) < 0.9) {
+      box(sol, x, z, 6, 4, 0, 3, 0, 0x7ac0d8, 0x2a6a8a); box(sol, x, z - 2.05, 4.6, 0.1, 1.1, 2.2, 0, 0x2a2c30); box(sol, x, z - 2.6, 6.4, 1.2, 2.9, 3.1, 0, 0xf2c94a);
+      addCol(boxes, x - 3, x + 3, z - 2, z + 2, 3);
+      pp.push(['crate', x + 3.8, z + 1, r(1903)], ['bin', x - 3.6, z - 2.6, 0]);
+    }
+  }
+}
+// the badlands: red rock buttes and mesas in layers, boulders, cacti - open ground between them to drive through
+const ROCK = [0xb8643a, 0xc8784a, 0xa85a36, 0xd88a5a], ROCKD = [0x8a4a2e, 0x9a5634];
+function badlands(i, j, sol, boxes, r){
+  const n = 1 + Math.floor(r(2000) * 3);
+  for (let k = 0; k < n; k++) {
+    const x = i * L + 12 + r(2010 + k) * (L - 24), z = j * L + 12 + r(2020 + k) * (L - 24);
+    const w = 7 + r(2030 + k) * 12, dd = 6 + r(2040 + k) * 11, h = 6 + r(2050 + k) * 16, yaw = r(2060 + k) * 0.6 - 0.3;
+    const ext = Math.max(w, dd) / 2 + 4;
+    if (roadAt(x, z, ext) || nearOwnRoad(i, j, x, z, ext + 2) || wetAt(x, z)) continue;
+    // three layers, each a little narrower: the classic butte
+    const c1 = pick(ROCK, r(2070 + k)), c2 = pick(ROCK, r(2080 + k)), cd = pick(ROCKD, r(2090 + k));
+    box(sol, x, z, w, dd, 0, h * 0.45, yaw, cd, cd);
+    box(sol, x, z, w * 0.86, dd * 0.86, h * 0.45, h * 0.8, yaw, c1, c1);
+    box(sol, x, z, w * 0.72, dd * 0.72, h * 0.8, h, yaw, c2, shadeHex(c2, 1.08));
+    const hx = (Math.abs(Math.cos(yaw)) * w + Math.abs(Math.sin(yaw)) * dd) / 2, hz = (Math.abs(Math.sin(yaw)) * w + Math.abs(Math.cos(yaw)) * dd) / 2;
+    addCol(boxes, x - hx, x + hx, z - hz, z + hz, h);
+  }
+  // boulders (static) and cacti (props: they snap)
+  for (let k = 0; k < 6; k++) {
+    const x = i * L + 4 + r(2100 + k) * (L - 8), z = j * L + 4 + r(2110 + k) * (L - 8);
+    if (roadAt(x, z, 3) || nearOwnRoad(i, j, x, z, 4) || wetAt(x, z)) continue;
+    if (k < 3) { const s = 0.8 + r(2120 + k) * 1.4; blob(sol, x, z, s, s * 0.6, pick(ROCK, r(2130 + k))); addCol(boxes, x - s * 0.7, x + s * 0.7, z - s * 0.7, z + s * 0.7, s * 1.2); }
+    else (E._pp = E._pp || []).push(['cactus', x, z, r(2140 + k) * TAU, { s: 0.9 + r(2150 + k) * 0.5, tint: TINTS[Math.floor(r(2160 + k) * 7)] }]);
+  }
+}
 function cyl(g, x, z, r, y0, y1, hex){
   const n = 8, col = hex3(hex), dk = hex3(shadeHex(hex, 0.85));
   for (let k = 0; k < n; k++) { const a0 = k / n * TAU, a1 = (k + 1) / n * TAU, p = [x + Math.cos(a0) * r, z + Math.sin(a0) * r], q = [x + Math.cos(a1) * r, z + Math.sin(a1) * r]; quad(g, [p[0], y0, p[1]], [p[0], y1, p[1]], [q[0], y1, q[1]], [q[0], y0, q[1]], k % 2 ? col : dk); tri(g, [p[0], y1, p[1]], [x, y1, z], [q[0], y1, q[1]], col); }
@@ -564,7 +705,8 @@ function building(sol, win, boxes, x0, x1, z0, z1, h, col, tall, r){
   else if (tall) { box(sol, cx, cz, w * 0.7, d * 0.7, h, h + 4, 0, shadeHex(col, 0.9), undefined, win); box(sol, cx, cz, 0.3, 0.3, h + 4, h + 12, 0, 0xd8d8d8); }
 }
 function house(sol, boxes, x, z, yaw, r){
-  const col = pick(HOUSE, r), roof = pick(ROOF, r * 7 % 1), w = 9 + r * 3, d = 7.5;
+  const b = biomeAt(x, z);
+  const col = b === 'desert' ? pick(ADOBE, r) : pick(HOUSE, r), roof = b === 'desert' ? pick(TERRA, r * 7 % 1) : b === 'snow' ? 0xf2f6f9 : pick(ROOF, r * 7 % 1), w = 9 + r * 3, d = 7.5;
   box(sol, x, z, w, d, 0, 3.4, yaw, col);
   gable(sol, x, z, w, d, 3.4, 2.4, yaw, roof, col);
   const cs = Math.cos(yaw), sn = Math.sin(yaw), fx = -sn, fz = -cs;      // the front faces -z (yaw 0: the road to the north... it faces the street)
@@ -672,6 +814,7 @@ window.HeistEndless = {
     HX.coverAt = () => false;
     HX.ENDLESS = {
       E, get seed(){ return E.seed; }, setSeed(s){ reseed(s); }, urban, cellDistrict, wetAt, roadAt, latPos, edgeStyle, L, CW,
+      biomeAt, biomeW, seaAt, beachW, CLIM, inspect,
       districtAt: (x, z) => cellDistrict(Math.floor(x / L), Math.floor(z / L)), stream: () => stream(true),
       keepClear(rect){ (E.clear = E.clear || []).push(rect); }, cleared,
       // a good place to start: a town street near (x, z), a point on its lane and the way along it
@@ -701,6 +844,25 @@ window.HeistEndless = {
     if (!E.on) return;
     const q = p.car ? p.car.pos : p.pos, RR = R0 * 1.5;
     x.save(); x.lineCap = 'round';
+    // the regions under the roads: the sea, beaches, desert, snow (48 m squares, remembered)
+    const MM = E.mm || (E.mm = new Map()), G0 = 48, byCol = {};
+    if (MM.size > 40000) MM.clear();
+    for (let gx = Math.floor((q.x - RR) / G0); gx <= Math.floor((q.x + RR) / G0); gx++) for (let gz = Math.floor((q.z - RR) / G0); gz <= Math.floor((q.z + RR) / G0); gz++) {
+      const k = gx * 100003 + gz; let c = MM.get(k);
+      if (c === undefined) { const b = biomeAt((gx + 0.5) * G0, (gz + 0.5) * G0); c = b === 'sea' ? '#4a90c4' : b === 'beach' ? '#efdca8' : b === 'desert' ? '#dcbc84' : b === 'snow' ? '#eef3f7' : ''; MM.set(k, c); }
+      if (!c) continue;
+      (byCol[c] = byCol[c] || []).push(gx, gz);
+    }
+    // (each square through toPx corner by corner: the radar turns with the view, so they're turned squares)
+    for (const c in byCol) {
+      const L0 = byCol[c]; x.fillStyle = c; x.beginPath();
+      for (let k = 0; k < L0.length; k += 2) {
+        const X0 = L0[k] * G0 - 0.5, Z0 = L0[k + 1] * G0 - 0.5, X1 = X0 + G0 + 1, Z1 = Z0 + G0 + 1;
+        const a = toPx(X0, Z0), b = toPx(X1, Z0), d = toPx(X1, Z1), e = toPx(X0, Z1);
+        x.moveTo(a[0], a[1]); x.lineTo(b[0], b[1]); x.lineTo(d[0], d[1]); x.lineTo(e[0], e[1]); x.closePath();
+      }
+      x.fill();
+    }
     for (const pass of [0, 1]) for (const e of HX.roads.edges) {
       if (Math.abs(e.a.x - q.x) > RR + 70 || Math.abs(e.a.z - q.z) > RR + 70) continue;
       const [ax, ay] = toPx(e.a.x, e.a.z), [bx, by] = toPx(e.b.x, e.b.z), w = Math.max(2, e.half * 2 * 75 / R0);
@@ -711,6 +873,36 @@ window.HeistEndless = {
   },
   get stats(){ return Object.assign({ chunks: E.chunks.size, nodes: HX.roads.nodes.length, edges: HX.roads.edges.length, built: E.built, dropped: E.dropped, ms: Math.round(E.ms * 10) / 10, seed: E.seed }, E.stats); }
 };
+// the world inspector (WORLD.md): what a seed makes, without building any of it - each region's share of the ground,
+// how far the first of each is from the start, the roads within 2 km (none may run into the sea; dead ends counted)
+// and the checks every world must pass. HX.ENDLESS.inspect(seed), tools/world.test.js runs it over 100 seeds.
+function inspect(seed, R, step){
+  const s0 = E.seed; E.seed = seed; R = R || 6000; step = step || 64;
+  const out = { seed, share: {}, first: {}, roads: 0, deadEnds: 0, seaRoads: 0, bridges: 0, bad: [] };
+  let n = 0;
+  try {
+    for (let x = -R; x <= R; x += step) for (let z = -R; z <= R; z += step) {
+      const d = Math.hypot(x, z); if (d > R) continue;
+      const b = biomeAt(x, z); n++; out.share[b] = (out.share[b] || 0) + 1;
+      if (!(out.first[b] <= d)) out.first[b] = Math.round(d);
+    }
+    for (const k in out.share) out.share[k] = Math.round(out.share[k] / n * 1000) / 10;
+    const N = Math.floor(2000 / L);
+    for (let i = -N; i <= N; i++) for (let j = -N; j <= N; j++) {
+      for (const dir of [0, 1]) {
+        const st = edgeStyle(i, j, dir); if (!st) continue;
+        out.roads++; if (st.bridge) out.bridges++;
+        for (const p of edgePts(i, j, dir, st)) if (seaAt(p.x, p.z)) { out.seaRoads++; break; }
+      }
+      const deg = [edgeStyle(i, j, 0), edgeStyle(i, j, 1), edgeStyle(i - 1, j, 0), edgeStyle(i, j - 1, 1)].filter(Boolean).length;
+      if (deg === 1) out.deadEnds++;
+    }
+    if (biomeAt(0, 0) !== 'temperate') out.bad.push('the start is not temperate');
+    for (let a = 0; a < 24; a++) if (wetAt(Math.cos(a / 24 * TAU) * 700, Math.sin(a / 24 * TAU) * 700) && seaAt(Math.cos(a / 24 * TAU) * 700, Math.sin(a / 24 * TAU) * 700)) { out.bad.push('the sea within 700 m of the start'); break; }
+    if (out.seaRoads) out.bad.push(out.seaRoads + ' roads into the sea');
+  } finally { E.seed = s0; }
+  return out;
+}
 function reseed(s){
   for (const c of E.chunks.values()) { lookDrop(c); graphDrop(c); }
   E.chunks.clear(); E.lat.clear(); E.eidx.clear(); E.sig.length = 0;

@@ -903,6 +903,8 @@ const WORLD_HALF = 1100;
 // the endless world (js/endless.js): made up as you drive, no edge; ?classic for the hand-made one; ?seed=N to pick it
 const ENDLESS = !/[?&]classic\b/.test(location.search);
 const SEED_Q = /[?&]seed=(\d+)/.exec(location.search);
+// ?world=N: that world for every run (a custom seed: the same world again on retry; without it each run is new)
+const WORLD_Q = /[?&]world=(\d+)/.exec(location.search), WORLD_SEED = WORLD_Q ? +WORLD_Q[1] : 0;
 const BLOCKS = [-90, -30, 30, 90];
 let rng = seeded(7331);
 const rr = (a, b) => a + rng() * (b - a);
@@ -3052,7 +3054,7 @@ $('netGo').onclick = () => { const chars = [netMine, NET.them.ch], seed = Math.f
 // ---------------------------------------------------------------- starting, pausing, ending
 function startGame(m, chars, seed){
   initAudio();
-  G.runSeed = seed || (Math.floor(Math.random() * 1e6) + 1);
+  G.runSeed = seed || WORLD_SEED || (Math.floor(Math.random() * 1e6) + 1);
   G.mode = m; G.net = m === 'online'; G.host = !G.net || NET.slot === 0; G.paused = false; NET.off = null; NET.tick = 0;
   G.kills = 0; G.missionT = 0; G.carry = [0, 0]; G.bags = [false, false, false, false]; G.cp = 'A';
   for (const p of G.players) removePlayer(p);
@@ -3082,7 +3084,7 @@ $('quitBtn').onclick = () => quitToMenu();
 function retry(){
   if (!G.host) return;
   const cp = ENDLESS ? 'E' : G.cp;
-  if (cp === 'E') G.runSeed = Math.floor(Math.random() * 1e6) + 1;       // (a new world every run)
+  if (cp === 'E') G.runSeed = WORLD_SEED || Math.floor(Math.random() * 1e6) + 1;       // (a new world every run, unless ?world=N)
   resetTo(cp);
   if (G.net) netSend({ t: 'reset', cp, seed: G.runSeed });
   hideEnd();

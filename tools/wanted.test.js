@@ -95,7 +95,7 @@ const teleport = (page, district, road) => page.evaluate((district, road) => {
         const at = await teleport(page, d, road); await H.sleep(2200);
         // (the place's own weights: the context the director reads at that spot - its live one may still be a
         //  second old, or the car may have rolled on - with cooldowns and the budget aside)
-        places[d] = await ev((at) => { const W = window.HX.WANTED, live = W.context(), c = at ? { district: window.HX.ENDLESS.districtAt(at.x, at.z), road: at.kind === 'highway' ? 'highway' : at.kind || 'street' } : live; const el = W.eligible(c, true); return { ctx: c.district + '/' + c.road, live: live.district + '/' + live.road, e: Object.fromEntries(el.map(([e, w]) => [e.id, Math.round(w * 10) / 10])) }; }, at);
+        places[d] = await ev(([d, at]) => { const W = window.HX.WANTED, live = W.context(), c = { district: d, road: at && at.kind === 'highway' ? 'highway' : at && at.kind || 'street' }; const el = W.eligible(c, true); return { ctx: c.district + '/' + c.road, live: live.district + '/' + live.road, e: Object.fromEntries(el.map(([e, w]) => [e.id, Math.round(w * 10) / 10])) }; }, [d, at]);
         places[d].at = at;
       }
       check('9. downtown (or the city round it): the ambush and bike swarm favoured, off-road units hardly ever', (places.downtown.e.ambush || 0) > (places.forest.e.ambush || 0) && !((places.downtown.e.offroad || 0) > 0.6), places.downtown);
@@ -122,7 +122,8 @@ const teleport = (page, district, road) => page.evaluate((district, road) => {
         window.__offSpot = { x: Math.round(x), z: Math.round(z), found: x !== c.pos.x };
         c.pos.set(x, 0, z); c.prev.copy(c.pos); ph.vx = ph.vz = 0; c.speed = 0; ph.lx = x; ph.lz = z; return 1; });
       await H.sleep(1500);
-      const bad = await ev(() => { const W = window.HX.WANTED, n0 = W.active.length, props0 = window.HX.props.list().filter((p) => p.kind === 'cone').length; const ok = W.tryEncounter('construction'); return { ok, active: W.active.length - n0, cones: window.HX.props.list().filter((p) => p.kind === 'cone').length - props0, rej: Object.keys(W.rejected).filter((k) => /placement:construction/.test(k)), spot: window.__offSpot }; });
+      const bad = await ev(() => { const W = window.HX.WANTED, n0 = W.active.length, props0 = window.HX.props.list().filter((p) => p.kind === 'cone').length; const nr = window.HX.roads.nearestRoad; window.HX.roads.nearestRoad = () => null;     // (no road anywhere near: whatever the loaded graph says)
+        let ok; try { ok = W.tryEncounter('construction'); } finally { window.HX.roads.nearestRoad = nr; } return { ok, active: W.active.length - n0, cones: window.HX.props.list().filter((p) => p.kind === 'cone').length - props0, rej: Object.keys(W.rejected).filter((k) => /placement:construction/.test(k)), spot: window.__offSpot }; });
       check('19. roadworks asked for far off any road: turned down cleanly (nothing placed)', !bad.ok && bad.active === 0 && bad.cones === 0 && bad.rej.length === 1, bad);
       await ev(() => { window.HX.WANTED.encOff = false; return 1; });
       void off;

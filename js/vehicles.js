@@ -1388,6 +1388,9 @@ const PK = {
   // the bus shelter goes in two steps: its glass, then the frame and roof (a roof that lands is in the way)
   busStop:    { s: 'b', hl: 0.72, hw: 1.65, h: 2.55, m: 220, brk: 7, mode: 'stage', snd: 'glass', mat: 'glass', cat: 'D', slow: 0.28, foot: { hl: 0.06, hw: 1.62, oz: -0.66 }, chunks: [0x55585f, 0x9ec8dc, 0xb07a46], stages: 2 },
   fence:      { s: 'b', hl: 0.08, hw: 1.0, h: 1.0, m: 25, brk: 2, mode: 'splinter', snd: 'wood', mat: 'wood', cat: 'B', seg: 2, chunks: [0xf2efe4, 0xe4e0d4] },
+  // the regions' own (js/endless.js, WORLD.md): a saguaro bends, then snaps; a beach parasol flies off
+  cactus:     { s: 'c', r: 0.3, h: 3.4, m: 60, brk: 3, snap: 12, mode: 'bend', snd: 'leaves', mat: 'veg', cat: 'B', tint: true, chunks: [0x4a8a3e, 0x3a7a34] },
+  parasol:    { s: 'c', r: 0.1, h: 2.5, m: 6, brk: 0.6, mode: 'fly', snd: 'plastic', mat: 'plastic', cat: 'A', light: true, tint: true, chunks: [0xd8342a, 0xf4f1ea] },
   sapling:    { s: 'c', r: 0.14, h: 3.2, m: 25, brk: 3, snap: 13, mode: 'bend', snd: 'wood', mat: 'veg', cat: 'B', chunks: [0x7a5230, 0x5aa84a] },
   // ---- vegetation: a bush is no obstacle at all; trees stop a light car and give way to a heavy one (a big enough
   // hit, or a few smaller ones, fells them: they fall the way they were pushed and lie there, in the way)
@@ -1676,6 +1679,27 @@ function propGeo(kind){
     for (const s of [-1, 1]) add(P_(Bx(0.1, 1.05, 0.1), s * 0.95, 0.52, 0), 0xe4e0d4);
     for (const y of [0.32, 0.74]) add(P_(Bx(2.0, 0.07, 0.04), 0, y, -0.04), 0xe4e0d4);
     for (let i = 0; i < 8; i++) { add(P_(Bx(0.13, 0.82, 0.03), -0.84 + i * 0.24, 0.5, 0.0), 0xf2efe4); add(P_(new T.ConeGeometry(0.092, 0.1, 4), -0.84 + i * 0.24, 0.96, 0.0, 0, Math.PI / 4).scale(1, 1, 0.33), 0xf2efe4); }
+  } else if (kind === 'cactus') {
+    // a saguaro: the trunk and two arms, ribbed (eight sides), a little lighter on top
+    add(P_(Cy(0.26, 0.3, 3.1, 8), 0, 1.55, 0), 0x4a8a3e);
+    add(P_(Sp(0.26), 0, 3.1, 0), 0x5a9a48);
+    for (const [s, y0, h] of [[1, 1.2, 1.1], [-1, 1.7, 0.85]]) {
+      add(P_(Cy(0.17, 0.17, 0.55, 8), s * 0.42, y0, 0, 0, 0, Math.PI / 2), 0x4a8a3e);
+      add(P_(Cy(0.16, 0.18, h, 8), s * 0.68, y0 + h / 2, 0), 0x4a8a3e);
+      add(P_(Sp(0.16), s * 0.68, y0 + h, 0), 0x5a9a48);
+    }
+  } else if (kind === 'parasol') {
+    // a beach parasol: the pole, a red and white canopy of eight panels
+    add(P_(Cy(0.035, 0.04, 2.4, 6), 0, 1.2, 0), 0xe8e4dc);
+    for (let k = 0; k < 8; k++) {
+      const a0 = k / 8 * TAU, a1 = (k + 1) / 8 * TAU, g = new T.BufferGeometry();
+      g.setAttribute('position', new T.Float32BufferAttribute([0, 2.55, 0, Math.cos(a1) * 1.35, 2.05, Math.sin(a1) * 1.35, Math.cos(a0) * 1.35, 2.05, Math.sin(a0) * 1.35], 3));
+      g.computeVertexNormals(); add(g, k % 2 ? 0xd8342a : 0xf4f1ea);
+      // (its underside, wound the other way: seen from the chase view)
+      const u = new T.BufferGeometry();
+      u.setAttribute('position', new T.Float32BufferAttribute([0, 2.53, 0, Math.cos(a0) * 1.33, 2.03, Math.sin(a0) * 1.33, Math.cos(a1) * 1.33, 2.03, Math.sin(a1) * 1.33], 3));
+      u.computeVertexNormals(); add(u, k % 2 ? 0xa82a22 : 0xc8c4bc);
+    }
   } else if (kind === 'sapling') {
     add(P_(Cy(0.045, 0.07, 1.9, 6), 0, 0.95, 0), 0x7a5230);
     add(P_(new T.IcosahedronGeometry(0.72, 0), 0, 2.35, 0), 0x5aa84a);
@@ -1809,8 +1833,12 @@ function propMesh(kind){
   const cap = Math.max(16, Math.pow(2, Math.ceil(Math.log2(km.list.length + 1))));
   const m = new T.InstancedMesh(km.geo, PMAT, cap);
   m.frustumCulled = false; m.castShadow = !/^(cone|fence|bush|rail|chainlink|carton|boxes)/.test(kind); m.receiveShadow = true;
+  // (instance colours from the start: see propTint. three r128 sizes the colour buffer from m.count when the first
+  //  colour is set, so set it while count is still the capacity: sized to the list instead, a kind that gains
+  //  props before its next rebuild had a buffer too short and WebGL skipped its whole colour draw - only its shadow
+  //  showed. The beach's parasols, created with one on the screen, were never seen at all)
+  (_pc || (_pc = new T.Color())).setRGB(1, 1, 1); for (let i = 0; i < cap; i++) m.setColorAt(i, _pc);
   m.count = km.list.length;
-  (_pc || (_pc = new T.Color())).setRGB(1, 1, 1); m.setColorAt(0, _pc);          // (instance colours from the start: see propTint)
   km.mesh = m; km.cap = cap;
   HX.scene.add(m);
   for (const p of km.list) propMatrix(p);

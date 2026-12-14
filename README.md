@@ -55,6 +55,10 @@ Play it in the browser: https://adam01140114.github.io/Bogo-GTA/ (solo and split
   You can shoot while you drive: in the top view the mouse moves a crosshair and you shoot at whatever is under it.
   **The police helicopter** can be shot down (+300); a shot through its cockpit kills the pilot and it dives,
   burning, to a crash landing near you and a big explosion (+500, then +200).
+- **Regions** (js/endless.js, WORLD.md): past ~800 m from the start the world turns to desert (sand, cacti, red rock
+  buttes, adobe houses), snow (white ground, frosted pines, snowy roofs) or the coast (beaches with parasols and
+  lifeguard towers, then the sea; roads stop at an overlook). `?world=N` plays world N every run. The world inspector
+  (`HX.ENDLESS.inspect(seed)`) checks a seed without building it; tools/world.test.js runs it over 100 seeds.
 - **The wanted director** (js/wanted.js, WANTED.md) runs the escalation: a heat bar under the stars fills with time
   and with how you drive (near misses, takedowns, smashing, jumps), each level arrives with its card, a sting and
   the music stepping up (generated, in layers); encounters picked for where you are (roadworks, ambushes, bike
