@@ -665,6 +665,7 @@ window.HeistEndless = {
     E.on = true;
     E.seed = hx.endlessSeed || (Math.floor(Math.random() * 1e6) + 1);
     E.mats = materials();
+    if (HX.cutaway) HX.cutaway(E.mats.walls, E.mats.solid);       // (the top view sees your car through them: index.html)
     HX.parkSpots = HX.parkSpots || []; HX.parkSpots.length = 0;
     E.spots = { sidewalkLoops: [], benches: [], doors: [], cafeSeats: [] }; HX.spots = E.spots;
     HX.waterAt = (x, z) => wetAt(x, z) && !roadAt(x, z, 0.2);

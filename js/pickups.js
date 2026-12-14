@@ -150,6 +150,10 @@ function rampGeo(){
     tri(A, C, B, [0.1, 0.05], [0.6, 0.22], [0.4, 0.22]);
     tri(A, D, C, [0.1, 0.05], [0.9, 0.05], [0.6, 0.22]);
   }
+  // every triangle above is wound the wrong way round (its face points into the ramp), so with a front-side
+  // material you saw into the ramp from outside: turn each one over (vertices 2 and 3 swap, uvs with them)
+  for (let i = 0; i < p.length; i += 9) for (let k = 0; k < 3; k++) { const t = p[i + 3 + k]; p[i + 3 + k] = p[i + 6 + k]; p[i + 6 + k] = t; }
+  for (let i = 0; i < uv.length; i += 6) for (let k = 0; k < 2; k++) { const t = uv[i + 2 + k]; uv[i + 2 + k] = uv[i + 4 + k]; uv[i + 4 + k] = t; }
   const g = new T.BufferGeometry();
   g.setAttribute('position', new T.Float32BufferAttribute(p, 3));
   g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));

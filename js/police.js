@@ -1204,12 +1204,31 @@ function heliTick(dt){
 }
 function heliFall(dt){
   const h = S.heli;
-  h.fallV += 13 * dt;
-  h.pos.y -= h.fallV * dt; h.pos.x += h.vel.x * dt; h.pos.z += h.vel.z * dt;
-  h.vel.multiplyScalar(1 - dt * 0.4);
-  h.yaw += dt * 5; h.roll = Math.sin(h.t * 3) * 0.4; h.pitch = 0.3;
+  if (h.pilot) {
+    // nobody at the controls: it noses over and dives the way it was going, rolling over, a trail of smoke and fire
+    h.fallV += 5.2 * dt;
+    h.pos.y -= h.fallV * dt; h.pos.x += h.vel.x * dt; h.pos.z += h.vel.z * dt;
+    h.yaw += dt * 0.35; h.roll = Math.min(0.9, (h.roll || 0) + dt * 0.35); h.pitch = Math.min(0.7, (h.pitch || 0) + dt * 0.5);
+    if (Math.random() < dt * 40) { vA.set(h.pos.x, h.pos.y + 0.5, h.pos.z); HX.emit(vA, vB.set(rand(-0.6, 0.6), rand(0.5, 1.5), rand(-0.6, 0.6)), pick([0xff8a3c, 0xffd27a, 0x333333, 0x2a2826]), rand(0.6, 1.1), rand(1.2, 2.2), 1.0, 0.5); }
+  } else {
+    h.fallV += 13 * dt;
+    h.pos.y -= h.fallV * dt; h.pos.x += h.vel.x * dt; h.pos.z += h.vel.z * dt;
+    h.vel.multiplyScalar(1 - dt * 0.4);
+    h.yaw += dt * 5; h.roll = Math.sin(h.t * 3) * 0.4; h.pitch = 0.3;
+  }
   const groundY = h.roofY || 0;
   if (h.pos.y > groundY + 1.2) return;
+  // a pilot's crash: the big one (js/chaos.js's explosion: it throws and wrecks what's round it), a moment of slow
+  // motion, a big shake
+  if (h.pilot) {
+    const x = h.pos.x, z = h.pos.z;
+    if (HX.CHAOS && HX.CHAOS.boom) HX.CHAOS.boom(x, groundY + 1, z, 12, 230, { big: true });
+    vA.set(x, groundY + 1.5, z);
+    HX.burst(vA, 90, [0xffd27a, 0xff8a3c, 0xff5a1c, 0x55585f, 0x222222], 16, 0.22, 1.6, -9, 0.9);
+    if (HX.shake) HX.shake(x, z, 1.5, 140);
+    if (HX.SLOW && !HX.G.net) { HX.SLOW.set('heli', 0.3); setTimeout(() => { try { HX.SLOW.set('heli', 1); } catch (e) { /* nothing */ } }, 1100); }
+    if (HX.RUN && HX.RUN.active && HX.RUN.award) HX.RUN.award(200, 'Chopper wreck', vA);
+  }
   // the crash
   vA.set(h.pos.x, groundY + 1, h.pos.z);
   HX.burst(vA, 60, [0xffd27a, 0xff8a3c, 0x55585f, 0x222222], 12, 0.18, 1.3, -10, 0.9);
@@ -1230,18 +1249,52 @@ function heliHurt(d, at){
     log('heli-down');
     crime('heli', S.focus, 40, 4, 5, 'seen');
     for (const p of HX.G.players) if (!p.remote && !p.bot) HX.toastFor(p, 'Chopper down!', 'They will send another');
+    if (HX.RUN && HX.RUN.active && HX.RUN.award) HX.RUN.award(300, 'Chopper down!', h.pos);
   }
+}
+// a shot through the cockpit: the pilot's hit. It noses over and comes down in a long dive, smoking, and goes up
+// in a big explosion where it lands (heliFall); the shot that did it is worth the most points in the game
+function heliPilot(p, at){
+  const h = S.heli; if (!h || h.state === 'down') return;
+  h.hp = 0; h.state = 'down'; h.pilot = true; h.fallV = 0; S.stats.heliDown++; S.stats.pilot = (S.stats.pilot || 0) + 1;
+  // (a crash landing, not a drop: it comes down where you'll see it, about 20 m off your road ahead of where you'll
+  // be when it lands; with nobody to watch, the way it was flying)
+  const car = p.car || S.focusCar, t = Math.sqrt(2 * Math.max(6, h.pos.y - (h.roofY || 0)) / 5.2);
+  if (car) {
+    const fx = -Math.sin(car.h), fz = -Math.cos(car.h), sx = Math.cos(car.h), sz = -Math.sin(car.h), sp = car.speed || 0;
+    const side = ((h.pos.x - car.pos.x) * sx + (h.pos.z - car.pos.z) * sz) >= 0 ? 1 : -1, ahead = sp * t * 0.85 + 16;
+    let vx = (car.pos.x + fx * ahead + sx * side * 20 - h.pos.x) / t, vz = (car.pos.z + fz * ahead + sz * side * 20 - h.pos.z) / t;
+    const vl = hyp(vx, vz); if (vl > 34) { vx *= 34 / vl; vz *= 34 / vl; }
+    h.vel.set(vx, 0, vz); h.yaw = Math.atan2(-vx, -vz);
+  } else { const sp = Math.max(16, hyp(h.vel.x, h.vel.z)); h.vel.set(-Math.sin(h.yaw) * sp, 0, -Math.cos(h.yaw) * sp); }
+  HX.burst(at, 18, [0xe8f4ff, 0xffffff, 0xffd27a, 0xc8ccd2], 6, 0.07, 0.6, -14, 0.4);
+  log('heli-pilot');
+  crime('heli', S.focus, 40, 4, 5, 'seen');
+  for (const q of HX.G.players) if (!q.remote && !q.bot) HX.toastFor(q, 'Pilot down!', 'Watch it come down');
+  if (HX.RUN && HX.RUN.active && HX.RUN.award) HX.RUN.award(500, 'Pilot down!', h.pos);
+  if (!p.remote && !p.bot && HX.sfx && HX.sfx.hit) { HX.sfx.hit(true); p.hitT = 0.2; }
+  try { HX.fire('helipilot', { by: p, pos: h.pos.clone() }); } catch (e) { /* nothing */ }
 }
 // a crew shot (from this page, the AI partner, or the other page's player): did it hit the helicopter?
 function heliShotTest(p){
   const h = S.heli; if (!h || h.state === 'down' || !h.vis) return;
-  const yaw = p.car && p.seat === 0 ? p.car.h + (p.camOff || 0) : p.yaw, cp = Math.cos(p.pitch || 0);
-  const dir = vB.set(-Math.sin(yaw) * cp, Math.sin(p.pitch || 0), -Math.cos(yaw) * cp);
-  const o = p.bot || p.remote || !p.cam ? eyeOf(p, vE) : vE.copy(p.cam.position);
+  // the shot's own ray (this page's player: index.html playerShoot keeps it; from the top view it starts at your
+  // car, aimed at the crosshair); otherwise the old guess from where they look
+  let dir, o;
+  if (!p.remote && !p.bot && p.shotD && p.shotT > (HX.time || 0) - 0.12) { o = vE.copy(p.shotO); dir = vB.copy(p.shotD); }
+  else {
+    const yaw = p.car && p.seat === 0 ? p.car.h + (p.camOff || 0) : p.yaw, cp = Math.cos(p.pitch || 0);
+    dir = vB.set(-Math.sin(yaw) * cp, Math.sin(p.pitch || 0), -Math.cos(yaw) * cp);
+    o = p.bot || p.remote || !p.cam ? eyeOf(p, vE) : vE.copy(p.cam.position);
+  }
   const cx = h.pos.x - o.x, cy = h.pos.y + 0.2 - o.y, cz = h.pos.z - o.z;
   const tca = cx * dir.x + cy * dir.y + cz * dir.z; if (tca < 0 || tca > 220) return;
   const d2 = cx * cx + cy * cy + cz * cz - tca * tca; if (d2 > 3.3 * 3.3) return;
   if (HX.rayWorld(o, dir, tca) < tca - 1.5) return;
+  // the pilot: through the cockpit's glass (1.3 m ahead of the middle, a little up): one shot brings it down
+  const kx = h.pos.x - Math.sin(h.yaw) * 1.28 - o.x, ky = h.pos.y + 0.28 - o.y, kz = h.pos.z - Math.cos(h.yaw) * 1.28 - o.z;
+  const kt = kx * dir.x + ky * dir.y + kz * dir.z;
+  if (kt > 0 && kx * kx + ky * ky + kz * kz - kt * kt < 0.95 * 0.95) { heliPilot(p, vA.copy(o).addScaledVector(dir, kt)); return; }
   const W = HX.WEAPONS, CARRY = HX.CARRY || [0, 5, 1], w = W && W[CARRY[p.gi | 0]] || { dmg: 10, pellets: 1 };
   const hp = vA.copy(o).addScaledVector(dir, tca - 1);
   heliHurt((w.dmg || 10) * (w.pellets > 1 ? Math.ceil(w.pellets * 0.6) : 1), hp);

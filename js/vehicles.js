@@ -1792,7 +1792,7 @@ function propMesh(kind){
     km.pts = boxPts(sz.x, sz.y, sz.z);
     km.cx = (bb.min.x + bb.max.x) / 2; km.cz = (bb.min.z + bb.max.z) / 2;
   }
-  if (!PMAT) PMAT = new T.MeshStandardMaterial({ vertexColors: true, map: propAtlas(), roughness: 0.68, metalness: 0.05, flatShading: true });
+  if (!PMAT) { PMAT = new T.MeshStandardMaterial({ vertexColors: true, map: propAtlas(), roughness: 0.68, metalness: 0.05, flatShading: true }); if (HX.cutaway) HX.cutaway(PMAT); }
   if (km.mesh && km.cap >= km.list.length) return km;
   if (km.mesh) { HX.scene.remove(km.mesh); km.mesh.dispose && km.mesh.dispose(); }
   const cap = Math.max(16, Math.pow(2, Math.ceil(Math.log2(km.list.length + 1))));
@@ -2004,7 +2004,7 @@ const PIECE = {};
 function pieceObj(kind){
   let P0 = PIECE[kind];
   if (!P0) { const g = propGeo(kind); g.computeBoundingBox(); const sz = new T.Vector3(); g.boundingBox.getSize(sz); const cy = (g.boundingBox.min.y + g.boundingBox.max.y) / 2; g.translate(0, -cy, 0); P0 = PIECE[kind] = { g, sz }; }
-  if (!PMAT) PMAT = new T.MeshStandardMaterial({ vertexColors: true, map: propAtlas(), roughness: 0.68, metalness: 0.05, flatShading: true });
+  if (!PMAT) { PMAT = new T.MeshStandardMaterial({ vertexColors: true, map: propAtlas(), roughness: 0.68, metalness: 0.05, flatShading: true }); if (HX.cutaway) HX.cutaway(PMAT); }
   const o = new T.Mesh(P0.g, PMAT); o.castShadow = true; o.receiveShadow = true;
   return { o, sz: P0.sz };
 }

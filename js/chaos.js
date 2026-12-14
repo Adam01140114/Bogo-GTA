@@ -596,9 +596,14 @@ function shipHurt(s, d, at, p){
 // a crew shot (this page's, or the other page's arriving as a count): did it hit a gunship? (like the police helicopter)
 function shipShotTest(p){
   if (!C.air.length) return;
-  const yaw = p.car && p.seat === 0 ? p.car.h + (p.camOff || 0) : p.yaw, cp = Math.cos(p.pitch || 0);
-  const dir = vB.set(-Math.sin(yaw) * cp, Math.sin(p.pitch || 0), -Math.cos(yaw) * cp);
-  const o = p.bot || p.remote || !p.cam ? vA.set(p.pos.x, (p.pos.y || 0) + (p.car ? 1.0 : 1.2), p.pos.z) : vA.copy(p.cam.position);
+  let dir, o;
+  // (the shot's own ray when this page fired it: index.html playerShoot; the top view aims from the car)
+  if (!p.remote && !p.bot && p.shotD && p.shotT > (HX.time || 0) - 0.12) { o = vA.copy(p.shotO); dir = vB.copy(p.shotD); }
+  else {
+    const yaw = p.car && p.seat === 0 ? p.car.h + (p.camOff || 0) : p.yaw, cp = Math.cos(p.pitch || 0);
+    dir = vB.set(-Math.sin(yaw) * cp, Math.sin(p.pitch || 0), -Math.cos(yaw) * cp);
+    o = p.bot || p.remote || !p.cam ? vA.set(p.pos.x, (p.pos.y || 0) + (p.car ? 1.0 : 1.2), p.pos.z) : vA.copy(p.cam.position);
+  }
   for (const s of C.air) {
     if (s.kind !== 'ship' || s.state === 'down') continue;
     const cx = s.pos.x - o.x, cy = s.pos.y - o.y, cz = s.pos.z - o.z;

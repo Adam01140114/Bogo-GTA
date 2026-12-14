@@ -128,6 +128,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#101418;color:var(--cr
 #tAct{right:30px;bottom:150px;width:72px;height:72px;background:rgba(255,210,63,.35)!important}
 #tReload{right:140px;bottom:104px;width:56px;height:56px;font-size:12px!important}
 #tSwap{right:118px;bottom:170px;width:56px;height:56px;font-size:12px!important}
+#tView{right:186px;bottom:186px;width:52px;height:52px;font-size:11px!important}body:not(.driving) #tView{display:none}
 #tPause{right:14px;top:14px;width:44px;height:44px;border-radius:12px!important}
 body.touch .hp{bottom:auto;top:132px;width:150px}
 body.touch .stars{top:64px;font-size:20px;letter-spacing:1px}      /* (under the pause button: the top row is full on a phone) */
@@ -228,6 +229,7 @@ body.driving.passenger #tReload,body.driving.passenger #tSwap{display:block}
   <button id="tReload">RELOAD</button>
   <button id="tSwap">SWAP</button>
   <button id="tPause">II</button>
+  <button id="tView">CAM</button>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
@@ -1489,7 +1491,7 @@ const flashTex = (() => {
   x.fillStyle = gr; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
 })();
 const flashMat = new THREE.SpriteMaterial({ map: flashTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, fog: false });
-const blankInput = () => ({ mx: 0, my: 0, fire: false, jump: false, act: false, actHold: false, sprint: false, swap: false, reload: false, steer: 0, thr: 0, hand: false, pause: false, adv: false });
+const blankInput = () => ({ mx: 0, my: 0, fire: false, jump: false, act: false, actHold: false, sprint: false, swap: false, reload: false, steer: 0, thr: 0, hand: false, pause: false, adv: false, view: false });
 // ctrl: 'local' (this page's keyboard, mouse, touch or a controller), 'pad' (split screen: a controller),
 // 'bot' (the AI partner) or 'remote' (online: the other page's player)
 function makePlayer(idx, ch, ctrl, padIdx){
@@ -1500,6 +1502,7 @@ function makePlayer(idx, ch, ctrl, padIdx){
   return {
     idx, ch, ctrl, padIdx, m, fl, flT: 0, sack, cam: new THREE.PerspectiveCamera(66, 1, 0.1, 500),
     pos: new V3(), prev: new V3(), rpos: new V3(), snaps: null, vel: new V3(), yaw: 0, pitch: -0.12, camOff: 0, lookT: 0, onGround: true,
+    view: /[?&]view=chase/.test(location.search) ? 'chase' : 'top', viewW: undefined, topF: null, topR: 0, cur: { x: 0, y: 0.1 }, aimO: new V3(), aimD: new V3(0, 0, -1), aimTo: new V3(), shotO: new V3(), shotD: new V3(0, 0, -1), shotT: -9,
     hp: 100, maxHp: 100, down: false, downT: 0, revT: 0, hurtT: 0,
     gi: 0, ammo: CARRY.map(i => WEAPONS[i].mag), reload: 0, reloadTotal: 1, cd: 0, recoil: 0, idle: 0, shots: 0, hitT: 0,
     car: null, seat: -1, in: blankInput(), anim: { phase: 0, seed: idx * 3.1 }, hud: null,
@@ -1509,6 +1512,60 @@ function makePlayer(idx, ch, ctrl, padIdx){
 function removePlayer(p){ if (p.m.group.parent) p.m.group.parent.remove(p.m.group); }
 const viewYaw = (p) => p.car && p.seat === 0 ? p.car.h + p.camOff : p.yaw;
 const aimDir = (yaw, pitch, out) => { const cp = Math.cos(pitch); return out.set(-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp); };
+// ---- in a vehicle, two views. 'top' (where a run starts): high above at a fixed angle, Smashy Road style, the
+// mouse (or the right stick, or a drag) moves a crosshair over the screen and you shoot at whatever is under it.
+// 'chase': behind the car, the mouse looks round and the crosshair is in the middle. Right-click (V, a pad's
+// Back, the CAM button) swaps them, the camera gliding from one to the other. On foot it's always the chase view.
+// TOP: yaw (the fixed direction the camera looks), el (its angle down from level), r (how far back, m), rFast (m
+// more at full speed), fov, ahead (s of the car's velocity it looks ahead), aheadMax (m), blend (s for a swap)
+const TOP = { yaw: Math.PI * 0.25, el: 1.26, r: 140, rFast: 30, fov: 28, ahead: 0.45, aheadMax: 16, blend: 0.75 };
+// the top view looks down past buildings taller than the camera is far from them: whatever stands between the
+// camera and your car is cut away (a cone round the line from the car up to the camera, above 1.2 m: walls, roofs,
+// trees, street furniture; the ground and the shadows stay). Materials join with HX.cutaway(mat, ...); the uniforms
+// are shared and set per view as it's drawn (CUT_ON: how much of the top view it has)
+const CUT = { on: { value: 0 }, a: { value: new V3() }, b: { value: new V3() }, r0: { value: 7 }, r1: { value: 22 }, y: { value: 1.2 } };
+function cutaway(...mats){
+  for (const m of mats) {
+    if (!m || m.userData.cut) continue;
+    m.userData.cut = true;
+    const prev = m.onBeforeCompile;
+    m.onBeforeCompile = (sh, r) => {
+      if (prev) prev(sh, r);
+      Object.assign(sh.uniforms, { uCutOn: CUT.on, uCutA: CUT.a, uCutB: CUT.b, uCutR0: CUT.r0, uCutR1: CUT.r1, uCutY: CUT.y });
+      sh.vertexShader = 'varying vec3 vCutW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  { vec4 cw = vec4(transformed, 1.0);\n  #ifdef USE_INSTANCING\n  cw = instanceMatrix * cw;\n  #endif\n  vCutW = (modelMatrix * cw).xyz; }');
+      sh.fragmentShader = 'varying vec3 vCutW; uniform float uCutOn; uniform vec3 uCutA; uniform vec3 uCutB; uniform float uCutR0; uniform float uCutR1; uniform float uCutY;\n' +
+        sh.fragmentShader.replace('void main() {', 'void main() {\n  if (uCutOn > 0.5 && vCutW.y > uCutY) { vec3 ab = uCutB - uCutA; float t = dot(vCutW - uCutA, ab) / dot(ab, ab); if (t > 0.0 && t < 1.0 && distance(vCutW, uCutA + ab * t) < mix(uCutR0, uCutR1, t)) discard; }');
+    };
+    m.needsUpdate = true;
+  }
+}
+const topWanted = (p) => !!(p.car && !p.car.air && p.view !== 'chase' && !p.bot);
+const inTop = (p) => topWanted(p) && p.viewW > 0.5;
+function toggleView(p){ p.view = p.view === 'chase' ? 'top' : 'chase'; if (p.view === 'top') p.cur.x = p.cur.y = 0; }
+const curV = new V3(), aimTgt = new V3();
+// where the crosshair points in the top view: the camera's ray through it, to the first thing it meets (the police
+// helicopter, a vehicle, a building, the ground); the shot then goes from your car to that point
+function topAim(p){
+  const cam = p.cam; if (!cam || !p.car) return false;
+  curV.set(p.cur.x, p.cur.y, 0.5).unproject(cam).sub(cam.position).normalize();
+  const o = cam.position;
+  let best = rayWorld(o, curV, 600);
+  const h = HX.POL && HX.POL.state && HX.POL.state.heli;
+  if (h && h.state !== 'down') {
+    // (on the cockpit: aim at the cockpit itself; on the body: at its middle, so the shot from the car goes through)
+    const kx = h.pos.x - Math.sin(h.yaw) * 1.28 - o.x, ky = h.pos.y + 0.28 - o.y, kz = h.pos.z - Math.cos(h.yaw) * 1.28 - o.z, kt = kx * curV.x + ky * curV.y + kz * curV.z;
+    const cx = h.pos.x - o.x, cy = h.pos.y + 0.2 - o.y, cz = h.pos.z - o.z, ct = cx * curV.x + cy * curV.y + cz * curV.z;
+    if (kt > 0 && kt < best && kx * kx + ky * ky + kz * kz - kt * kt < 1.1 * 1.1) best = kt;
+    else if (ct > 0 && ct < best && cx * cx + cy * cy + cz * cz - ct * ct < 3.3 * 3.3) best = ct;
+  }
+  if (HX.CHAOS && HX.CHAOS.air) for (const s of HX.CHAOS.air) { if (s.kind !== 'ship' || s.state === 'down') continue; const t = raySphere(o, curV, s.pos.x, s.pos.y, s.pos.z, 3.6); if (t < best) best = t; }
+  for (const c of cars) { if (c === p.car) continue; if (Math.abs(c.pos.x - p.car.pos.x) > 140 || Math.abs(c.pos.z - p.car.pos.z) > 140) continue; const t = rayCar(o, curV, c); if (t < best) best = t; }
+  aimTgt.copy(o).addScaledVector(curV, best);
+  p.aimTo.copy(aimTgt);
+  p.aimO.copy(p.car.v.group.position); p.aimO.y += 1.6;
+  p.aimD.subVectors(aimTgt, p.aimO); const L = p.aimD.length(); if (L < 0.5) p.aimD.set(-Math.sin(p.car.h), 0, -Math.cos(p.car.h)); else p.aimD.divideScalar(L);
+  return true;
+}
 function eyeOf(p, out){
   out.copy(p.pos); out.y += p.car ? 1.0 : 1.2;
   return out;
@@ -1546,8 +1603,9 @@ function gunTick(p, dt){
   if (!p.in.fire && p.idle > 0.6 && moving) startReload(p);
   if (p.in.reload) startReload(p);
   if (p.in.swap) swapGun(p);
+  if (p.in.view) toggleView(p);
 }
-const canShoot = (p) => !p.down && (!p.car || p.seat > 0) && G.step !== 'intro' && G.phase === 'play';
+const canShoot = (p) => !p.down && !(p.car && p.car.air && p.seat === 0) && G.step !== 'intro' && G.phase === 'play';
 const ro = new V3(), rd = new V3(), aimV = new V3(), rightV = new V3(), upV = new V3(), mzP = new V3(), hitP = new V3();
 function raySphere(o, d, cx, cy, cz, r){
   const ox = o.x - cx, oy = o.y - cy, oz = o.z - cz;
@@ -1592,9 +1650,10 @@ function playerShoot(p){
   p.ammo[p.gi]--; p.cd = w.rate; p.recoil = w.kick; p.shots++; p.idle = 0;
   // a person's shot goes from the camera through the crosshair; the AI partner shoots from its eyes
   const yaw = viewYaw(p);
-  if (p.bot) eyeOf(p, ro); else ro.copy(p.cam.position);
-  aimDir(yaw, p.pitch, aimV);
-  rightV.set(Math.cos(yaw), 0, -Math.sin(yaw)); upV.crossVectors(rightV, aimV).normalize();
+  if (inTop(p) && topAim(p)) { ro.copy(p.aimO); aimV.copy(p.aimD); rightV.set(-aimV.z, 0, aimV.x); if (rightV.lengthSq() < 1e-6) rightV.set(1, 0, 0); rightV.normalize(); }
+  else { if (p.bot) eyeOf(p, ro); else ro.copy(p.cam.position); aimDir(yaw, p.pitch, aimV); rightV.set(Math.cos(yaw), 0, -Math.sin(yaw)); }
+  upV.crossVectors(rightV, aimV).normalize();
+  p.shotO.copy(ro); p.shotD.copy(aimV); p.shotT = time;
   p.m.group.updateMatrixWorld(true); p.m.muzzles[wi].getWorldPosition(mzP);
   const moving = Math.hypot(p.vel.x, p.vel.z) > 1.2 || !!p.car;
   const spread = w.spread + (w.pellets > 1 ? 0 : moving ? 0.012 : 0) + (p.bot ? 0.03 : 0);
@@ -2374,7 +2433,7 @@ function partnerLeft(){
 
 // ---------------------------------------------------------------- controls
 const keys = {}, kq = {}, mouse = { fire: false };
-const KQ = ['act', 'jump', 'reload', 'swap', 'pause', 'adv'];
+const KQ = ['act', 'jump', 'reload', 'swap', 'pause', 'adv', 'view'];
 let locked = false;
 window.addEventListener('keydown', (e) => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code) && G.phase !== 'menu') e.preventDefault();
@@ -2384,6 +2443,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyE' || e.code === 'KeyF') kq.act = true;
   if (e.code === 'Space') kq.jump = true;
   if (e.code === 'KeyR') kq.reload = true;
+  if (e.code === 'KeyV') kq.view = true;
   if (e.code === 'Escape' || e.code === 'KeyP') kq.pause = true;
   if (e.code === 'Enter' || e.code === 'Space') kq.adv = true;
 });
@@ -2396,7 +2456,7 @@ canvas.addEventListener('mousedown', (e) => {
   if (G.step === 'intro') { kq.adv = true; return; }
   if (!locked && kbmPlayer()) canvas.requestPointerLock && canvas.requestPointerLock();
   if (e.button === 0) mouse.fire = true;
-  if (e.button === 2) kq.swap = true;
+  if (e.button === 2) kq.view = true;                  // (right-click: the other view; the wheel swaps guns)
 });
 window.addEventListener('mouseup', (e) => { if (e.button === 0) mouse.fire = false; });
 canvas.addEventListener('wheel', (e) => { if (G.phase === 'play') kq.swap = true; }, { passive: true });
@@ -2407,7 +2467,8 @@ document.addEventListener('pointerlockchange', () => {
 // whichever player this page's keyboard and mouse belong to
 const kbmPlayer = () => G.players.find(p => p.ctrl === 'local');
 function look(p, dx, dy){
-  if (p.car && p.seat === 0) { p.camOff -= dx; p.lookT = time; p.pitch = clamp(p.pitch - dy, -0.7, 0.35); }
+  if (inTop(p)) { const a = p.cam ? p.cam.aspect || 1.6 : 1.6; p.cur.x = clamp(p.cur.x + dx * 1.7 / Math.max(1, a / 1.6), -0.96, 0.96); p.cur.y = clamp(p.cur.y - dy * 1.7 * Math.min(1.6, a), -0.94, 0.94); return; }
+  if (p.car && p.seat === 0) { p.camOff -= dx; p.lookT = time; p.pitch = clamp(p.pitch - dy, -0.7, 0.8); }
   else { p.yaw -= dx; p.pitch = clamp(p.pitch - dy, PMIN, PMAX); }
 }
 document.addEventListener('mousemove', (e) => {
@@ -2431,7 +2492,9 @@ function readPad(I, p, padIdx, dt, merge){
   const lx = ax(0), ly = -ax(1), thr = val(7) - val(6);
   if (!merge || lx || ly) { I.mx = lx; I.my = ly; I.steer = lx; }
   if (!merge || Math.abs(thr) > 0.05) I.thr = thr;
-  if (val(7) > 0.4) I.fire = true;
+  // (driving, the right trigger is the gas: the driver fires with RB, and LB alone swaps guns)
+  const driving = !!(p.car && p.seat === 0);
+  if (driving ? bt(5) : val(7) > 0.4) I.fire = true;
   if (bt(10) || bt(1)) I.sprint = true;
   // act: Y, or a click of the right stick (R3) - anything E does
   if (bt(3) || bt(11)) I.actHold = true;
@@ -2439,7 +2502,8 @@ function readPad(I, p, padIdx, dt, merge){
   if (edge(0)) { I.jump = true; I.adv = true; }
   if (bt(0) && p.car) I.hand = true;
   if (edge(2)) I.reload = true;
-  if (edge(4) || edge(5)) I.swap = true;
+  if (driving ? edge(4) : edge(4) || edge(5)) I.swap = true;
+  if (edge(8)) I.view = true;
   if (edge(9)) I.pause = true;
   const rx = ax(2), ry = ax(3);
   if (rx || ry) look(p, rx * (p.car && p.seat === 0 ? 2.4 : 2.7) * dt, ry * 1.9 * dt);
@@ -2479,7 +2543,7 @@ const TCH = { sx: 0, sy: 0, dx: 0, dy: 0, fire: false, actHold: false, q: {} };
     b.addEventListener('pointerdown', (e) => { e.preventDefault(); initAudio(); TCH.q[k] = true; if (hold) TCH[hold] = true; b.classList.add('on'); });
     for (const t of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(t, () => { if (hold) TCH[hold] = false; b.classList.remove('on'); });
   };
-  btn('tAct', 'act', 'actHold'); btn('tJump', 'jump'); btn('tReload', 'reload'); btn('tSwap', 'swap'); btn('tPause', 'pause');
+  btn('tAct', 'act', 'actHold'); btn('tJump', 'jump'); btn('tReload', 'reload'); btn('tSwap', 'swap'); btn('tPause', 'pause'); btn('tView', 'view');
 })();
 function readTouch(I, p){
   I.mx = TCH.sx; I.my = -TCH.sy; I.steer = TCH.sx; I.thr = -TCH.sy; I.fire = TCH.fire; I.actHold = TCH.actHold;
@@ -2583,6 +2647,7 @@ function botThink(b, dt){
 
 // ---------------------------------------------------------------- cameras
 const pivot = new V3(), camP = new V3(), camD = new V3(), lookP = new V3(), rgt = new V3();
+const topP = new V3(), topQ = new THREE.Quaternion(), topM = new THREE.Matrix4(), UPV3 = new V3(0, 1, 0);
 function updateCam(p, dt){
   const cam = p.cam;
   if (p.car && p.seat === 0 && time - p.lookT > 1.2 && Math.abs(p.car.speed) > 3) p.camOff = damp(wrapAng(p.camOff), 0, 2.5, dt);
@@ -2609,9 +2674,28 @@ function updateCam(p, dt){
   if (camP.y < 0.4) camP.y = 0.4;
   cam.position.copy(camP);
   lookP.copy(camP).add(aimV); cam.lookAt(lookP);
+  // the top view: blend towards it (or back) over TOP.blend, eased
+  const wantTop = topWanted(p) ? 1 : 0;
+  if (p.viewW === undefined || !(dt > 0)) p.viewW = p.viewW === undefined ? wantTop : p.viewW;
+  else p.viewW = clamp(p.viewW + (wantTop ? 1 : -1) * dt / TOP.blend, 0, 1);
+  const vw = p.viewW * p.viewW * (3 - 2 * p.viewW);
+  if (vw > 0.001 && p.car) {
+    const c = p.car, gp = c.v.group.position, sp = c.speed || 0;
+    let ax = -Math.sin(c.h) * sp * TOP.ahead, az = -Math.cos(c.h) * sp * TOP.ahead; const al = Math.hypot(ax, az); if (al > TOP.aheadMax) { ax *= TOP.aheadMax / al; az *= TOP.aheadMax / al; }
+    if (!p.topF) p.topF = new V3(gp.x + ax, 0, gp.z + az);
+    const k = dt > 0 ? 1 - Math.exp(-3.2 * dt) : 1;
+    p.topF.x += (gp.x + ax - p.topF.x) * k; p.topF.z += (gp.z + az - p.topF.z) * k; p.topF.y += (Math.max(0, p.camLift || 0) - p.topF.y) * k;
+    const R = TOP.r + Math.min(1, Math.abs(sp) / 40) * TOP.rFast; p.topR = p.topR ? p.topR + (R - p.topR) * (dt > 0 ? 1 - Math.exp(-1.5 * dt) : 1) : R;
+    const ce = Math.cos(TOP.el), se = Math.sin(TOP.el);
+    topP.set(p.topF.x + Math.sin(TOP.yaw) * ce * p.topR, p.topF.y + se * p.topR, p.topF.z + Math.cos(TOP.yaw) * ce * p.topR);
+    topM.lookAt(topP, p.topF, UPV3); topQ.setFromRotationMatrix(topM);
+    cam.position.lerp(topP, vw); cam.quaternion.slerp(topQ, vw);
+  } else if (!p.car) p.topF = null;
   // a shake (an explosion nearby: HX.shake from js/chaos.js sets p.shake)
   if (p.shake > 0.004) { const s = p.shake; cam.position.x += (Math.random() - 0.5) * s; cam.position.y += (Math.random() - 0.5) * s * 0.7; cam.position.z += (Math.random() - 0.5) * s; cam.rotation.z += (Math.random() - 0.5) * s * 0.03; p.shake *= Math.exp(-dt * 6); }
-  const fov = 66 + (p.sprinting && !p.car ? 6 : 0) + (p.car ? Math.min(Math.abs(p.car.speed), 30) * 0.25 + ((p.car.nitroT || 0) > 0 ? 9 : 0) : 0);
+  const fovC = 66 + (p.sprinting && !p.car ? 6 : 0) + (p.car ? Math.min(Math.abs(p.car.speed), 30) * 0.25 + ((p.car.nitroT || 0) > 0 ? 9 : 0) : 0);
+  const fovT = TOP.fov + (p.car && (p.car.nitroT || 0) > 0 ? 3 : 0), vwF = p.viewW ? p.viewW * p.viewW * (3 - 2 * p.viewW) : 0;
+  const fov = fovC + (fovT - fovC) * (p.car ? vwF : 0);
   if (Math.abs(cam.fov - fov) > 0.05) { cam.fov = damp(cam.fov, fov, 5, dt); cam.updateProjectionMatrix(); }
 }
 // the objective marker: a bobbing gold arrow over where to go
@@ -2714,8 +2798,10 @@ function hudTick(p, dt){
   hset(p, 'crossH', H.cross, 'hide', !showGun);
   // red when the shot would land on a cop, a guard or a police car (the same test a shot uses, no damage)
   let onT = false;
+  const topNow = inTop(p);
+  hset(p, 'crossT', H.cross, 'tf', topNow ? 'translate(' + Math.round(p.cur.x * (p.hud.el.clientWidth || 0) / 2) + 'px,' + Math.round(-p.cur.y * (p.hud.el.clientHeight || 0) / 2) + 'px)' : 'none');
   if (showGun && p.cam) {
-    crossO.copy(p.cam.position); aimDir(viewYaw(p), p.pitch, crossD);
+    if (topNow && topAim(p)) { crossO.copy(p.aimO); crossD.copy(p.aimD); } else { crossO.copy(p.cam.position); aimDir(viewYaw(p), p.pitch, crossD); }
     const hr = castShot(crossO, crossD, p);
     onT = hr.t < 85 && (!!(hr.npc && (hr.npc.hostile || hr.npc.type === 'cop' || hr.npc.type === 'guard')) || !!(hr.car && (hr.car.kind === 'police' || hr.car.kind === 'patrol')));
   }
@@ -2768,7 +2854,7 @@ function drawMini(p){
   const cv = p.hud.mini, x = cv.getContext('2d'), cx = p.pos.x, cz = p.pos.z;
   const spd = p.car ? Math.abs(p.car.speed) : 0;
   p.miniR = damp(p.miniR || 80, 80 + clamp(spd, 0, 40) * 3.5, 1.5, 1 / 60);
-  const R = p.miniR, sc = 75 / R, yaw = viewYaw(p), cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const R = p.miniR, sc = 75 / R, yaw = inTop(p) ? TOP.yaw : viewYaw(p), cy = Math.cos(yaw), sy = Math.sin(yaw);
   // world → radar pixels (the view's forward is up); modules draw on the radar with it
   const toPx = (wx, wz) => { const dx = wx - cx, dz = wz - cz; return [75 + (dx * cy - dz * sy) * sc, 75 + (dx * sy + dz * cy) * sc]; };
   x.clearRect(0, 0, 150, 150);
@@ -2859,7 +2945,12 @@ function render(){
     roofVis(p.cam.position);
     sky.position.copy(p.cam.position);
     renderer.setViewport(x, H - y - h, w, h); renderer.setScissor(x, H - y - h, w, h);
+    const fog = scene.fog, fn = fog ? fog.near : 0, ff = fog ? fog.far : 0, vw = p.car && p.viewW ? p.viewW * p.viewW * (3 - 2 * p.viewW) : 0;
+    CUT.on.value = vw > 0.25 && p.topF ? 1 : 0;
+    if (CUT.on.value) { CUT.a.value.set(p.topF.x, Math.max(0.5, p.topF.y + 0.8), p.topF.z); CUT.b.value.copy(p.cam.position); }
+    if (fog && vw > 0) { const off = (p.topR || TOP.r) * vw; fog.near = fn + off; fog.far = ff + off; }
     renderer.render(scene, p.cam);
+    if (fog && vw > 0) { fog.near = fn; fog.far = ff; }
   }
   renderer.setScissorTest(false); renderer.shadowMap.autoUpdate = true;
 }
@@ -3199,6 +3290,7 @@ window.__heist = {
 // 'alarm', 'step' (the new step's name), 'vault', 'done', 'start' (a mission begins), 'menu'.
 const handlers = {};
 const HX = window.HX = {
+  cutaway,
   THREE, V3, scene, renderer, canvas, sun, hemi, sky, skyMat, SUN_OFF, menuCam, introCam,
   M, MU, mk, GEO, lin, addBox, removeBox, boxes, endless: ENDLESS, endlessSeed: SEED_Q ? +SEED_Q[1] : 0, roofs, plane, solid, wall, textTex, windowTex, tree, building, streetLamp,
   rr: (a, b) => rr(a, b), rpick: (a) => rpick(a), rnd: () => rng(), clamp, rand, pick, damp, angLerp, wrapAng, TAU, fmt,
