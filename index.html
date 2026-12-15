@@ -264,6 +264,7 @@ body.driving.passenger #tReload,body.driving.passenger #tSwap{display:block}
 <script src="js/juice.js"></script>
 <script src="js/destruct.js"></script>
 <script src="js/wanted.js"></script>
+<script src="js/landmarks.js"></script>
 <script src="js/run.js"></script>
 <script>
 (() => {
@@ -3103,7 +3104,7 @@ function showEnd(){
     $('endStats').innerHTML = 'Score <b>' + fmt(r.score) + '</b>' + (r.newBest ? '<span style="color:#ffe08a">A new best!</span>' : '<span>Best ' + fmt(r.best) + '</span>') +
       '<span>Cop cars wrecked: ' + r.wrecked + ' · Near misses: ' + r.near + ' · Things smashed: ' + r.smashed + '</span>' +
       (HX.PICKUPS && HX.PICKUPS.run ? '<span>Jumps: ' + HX.PICKUPS.run.jumps + ' · Power-ups: ' + HX.PICKUPS.run.powers + ' · Cash picked up: ' + HX.PICKUPS.run.cash + '</span>' : '') +
-      (HX.WANTED && HX.WANTED.endHtml ? HX.WANTED.endHtml() : '');
+      (HX.WANTED && HX.WANTED.endHtml ? HX.WANTED.endHtml() : '') + (HX.LANDMARKS && HX.LANDMARKS.endHtml ? HX.LANDMARKS.endHtml() : '');
     const bt = $('endBtns'); bt.innerHTML = '';
     const ad = (txt, fn, ghost) => { const b = document.createElement('button'); b.className = 'btn' + (ghost ? ' ghost' : ''); b.textContent = txt; b.onclick = fn; bt.appendChild(b); };
     if (why === 'left') ad('Back to the menu', quitToMenu);
@@ -3322,7 +3323,7 @@ const HX = window.HX = {
   signal: null
 };
 // the endless world (js/endless.js) unless ?classic: the hand-made world's modules sit out
-const MODS = ENDLESS ? ['HeistArt', 'HeistCity', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistEvents', 'HeistChars', 'HeistLife', 'HeistPursuit', 'HeistPursuitDebug', 'HeistRadio', 'HeistPolice', 'HeistChaos', 'HeistEndless', 'HeistPickups', 'HeistJuice', 'HeistDestruct', 'HeistWanted', 'HeistRun']
+const MODS = ENDLESS ? ['HeistArt', 'HeistCity', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistEvents', 'HeistChars', 'HeistLife', 'HeistPursuit', 'HeistPursuitDebug', 'HeistRadio', 'HeistPolice', 'HeistChaos', 'HeistEndless', 'HeistPickups', 'HeistJuice', 'HeistDestruct', 'HeistWanted', 'HeistLandmarks', 'HeistRun']
   : ['HeistArt', 'HeistWorld', 'HeistCity', 'HeistInteriors', 'HeistCars', 'HeistVehicles', 'HeistTraffic', 'HeistEvents', 'HeistChars', 'HeistLife', 'HeistPursuit', 'HeistPursuitDebug', 'HeistRadio', 'HeistPolice', 'HeistCinema', 'HeistMap', 'HeistRace', 'HeistAir', 'HeistNature', 'HeistWrap', 'HeistDestruct'];
 const mod = (name) => (window[name] && typeof window[name] === 'object') ? window[name] : null;
 // call a module's hook if it has one (a broken module must never stop the game)

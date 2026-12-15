@@ -26,6 +26,39 @@ How it works:
   boulders, lifeguard towers and shacks are static colliders like buildings.
 - The minimap shows the regions under the roads (48 m squares, remembered).
 
+## Landmarks (js/landmarks.js)
+
+At most one in every 12 x 12 lattice cells (~770 m square), in a cell the seed picks, its type chosen by the place:
+
+| landmark | where | what's there |
+|---|---|---|
+| The Lighthouse | the coast, the sea within ~110 m | a red and white tower, its lamp room, the keeper's cottage; a beam that turns at night |
+| Route Diner | by a desert road | a chrome diner with a red band, a pink and teal sign, a car park (parking spots) |
+| Gas Station | by a desert road, or in the suburbs and industry | a canopy on posts over four red drums (they go up when hit), the shop, a price sign |
+| The Windmills | farmland | three towers, their blades turning |
+| The Observatory | snow | a stepped dome with its slit, a red flag |
+| The Stadium | a big enough city block | stands in red and blue with two gaps to drive in through, the pitch, floodlights |
+| The Water Tower | suburbs, industry, farmland | a tank on four legs |
+| Hidden Cabin | forest (and snowy woods) | a log cabin, its chimney, a campfire, a woodpile |
+| Crash Site | the desert, rare | a flying saucer half buried in a crater, a cordon of cones and barriers, crates |
+| The Giant Acorn | by any road, rare (1 region in 20) | a 10 m acorn on a plinth, a bench |
+
+- **Stable ids** (`lighthouse@3,-2`: the type and the region), a pure function of the seed (`landmarkOf(I, J)`,
+  cached per seed): a landmark is built again the same when its chunk comes back.
+- **Discovery**: drive within 40 m of one for the first time in a run: "Discovered!" (+250; +400 the first time
+  ever on that world) and a toast. Found ids are kept across runs in localStorage (`bogo.discovered`, `seed:id`);
+  the end screen lists the run's discoveries; the minimap shows landmarks nearby (gold once found this run).
+- Moving parts (windmill blades, the beam) are meshes of their own in the chunk's list, so they go with it.
+- 100 seeds, 6 km round the start: about 79 a seed (gas 14, water tower 13, cabin 11, observatory 10, stadium 9,
+  windmills 7, diner 6, acorn 4, lighthouse 3, crash site 3); none in the water, no id twice.
+
+## The horizon
+
+Two rings of mountain silhouettes round the camera (372 and 330 m, inside the sky's 400 m), shaped and coloured by
+the region ~1.6 km away in each direction: snowy peaks, red flat-topped mesas, green hills, nothing over the sea;
+hazed toward the fog's colour. Their ridge line comes from noise anchored to the world (it doesn't swim as you
+drive); remade every 80 m or 2 s. Hidden in split screen (one camera only). The top view doesn't see the horizon.
+
 ## The world inspector
 
 `HX.ENDLESS.inspect(seed, radius = 6000, step = 64)` works out what a seed makes without building any of it: each
@@ -56,6 +89,5 @@ road in the sea; frame times); a parasol breaks; no page errors. Screenshots `to
 - **Terrain height.** The world is flat: the car physics, the police, traffic, props and debris all assume the
   ground is at 0. Hills, valleys, switchbacks and tunnels need a ground-height function threaded through all of
   them; it's the next big step, not a tweak.
-- Mountains as scenery (distant ranges on the horizon), landmarks (a lighthouse, a stadium, a desert diner, a race
-  track...), roundabouts, overpasses, highway exits.
+- Roundabouts, overpasses, highway exits (overpasses and tunnels wait for terrain height).
 - Rural detail by region (desert ranches, snowy farms with their own buildings), harbours and piers.

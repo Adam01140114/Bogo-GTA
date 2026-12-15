@@ -58,13 +58,17 @@ const H = require('./harness');
       return out;
     });
     check('seed 4242 has a desert, snow and a coast with roads', !!(found.desert && found.snow && found.coast), found);
+    // (the car topped up: a gas station's pumps go up when you drive in, and the test teleports into things)
+    await ev(() => { const HX = window.HX; window.__keep = setInterval(() => { const p = HX.G.players[0], c = p.car; if (c && c.hp < c.maxHp) c.hp = c.maxHp; if (p.hp < 100 && !p.down) p.hp = 100; }, 150); return 1; });
+    const place = (x, z, h) => { const HX = window.HX, p = HX.G.players[0], c = p.car;
+      if (!c) { p.pos.set(x, 0, z); return; }
+      const ph = HX.VEH.phys(c); c.pos.set(x, 0, z); c.prev.copy(c.pos); if (h !== undefined) { c.h = c.prevH = h; ph.lh = h; } ph.vx = ph.vz = 0; c.speed = 0; ph.lx = x; ph.lz = z; };
+    await ev((src) => { window.__place = eval('(' + src + ')'); return 1; }, place.toString());
     const goTo = async (at) => {
-      await ev((at) => { const HX = window.HX, c = HX.G.players[0].car, ph = HX.VEH.phys(c);
-        for (const o of HX.cars.slice()) if (o.ai && o.ai.pol) HX.removeCar(o);
-        c.pos.set(at.x, 0, at.z); c.prev.copy(c.pos); ph.vx = ph.vz = 0; c.speed = 0; ph.lx = at.x; ph.lz = at.z; return 1; }, at);
+      await ev((at) => { const HX = window.HX; for (const o of HX.cars.slice()) if (o.ai && o.ai.pol) HX.removeCar(o); window.__place(at.x, at.z); return 1; }, at);
       await H.sleep(2500);
-      await ev((at) => { const HX = window.HX, c = HX.G.players[0].car, ph = HX.VEH.phys(c), st = HX.ENDLESS.startAt(at.x, at.z);
-        if (st) { c.pos.set(st.x, 0, st.z); c.prev.copy(c.pos); c.h = c.prevH = st.h; ph.vx = ph.vz = 0; c.speed = 0; ph.lx = st.x; ph.lz = st.z; ph.lh = st.h; }
+      await ev((at) => { const HX = window.HX, st = HX.ENDLESS.startAt(at.x, at.z);
+        if (st) window.__place(st.x, st.z, st.h);
         if (HX.WANTED) HX.WANTED.frozen = true; return 1; }, at);
       await H.sleep(4500);
     };
@@ -95,6 +99,43 @@ const H = require('./harness');
         if (p) { HX.props.break(p, 1, 0, 25); out[k] = p.state; } }
       return out; });
     check('a beach parasol breaks', br.parasol > 0, br);
+    // ---------------------------------------------------------------- C. landmarks and the horizon
+    console.log('C. landmarks and the horizon');
+    const LA = await ev(() => { const W = window.HX.ENDLESS, all = {}; let bad = [];
+      for (let s = 1; s <= 100; s++) { const r = W.inspect(s * 7919 % 1000003, 6000, 192); for (const k in r.landmarks) all[k] = (all[k] || 0) + r.landmarks[k]; bad = bad.concat(r.bad); }
+      return { all, bad: bad.slice(0, 5) }; });
+    const TY = ['lighthouse', 'diner', 'gas', 'windmills', 'observatory', 'stadium', 'waterTower', 'cabin', 'ufo', 'acorn'];
+    check('100 seeds: every landmark type turns up, none in the water, no id twice', TY.every((k) => LA.all[k] > 0) && !LA.bad.length, LA);
+    check('...the rare ones are rare (the crash site and the giant acorn fewer than gas stations)', LA.all.ufo < LA.all.gas && LA.all.acorn < LA.all.gas, { ufo: LA.all.ufo, acorn: LA.all.acorn, gas: LA.all.gas });
+    // the nearest few landmarks on this world, visited
+    const near = await ev(() => { const W = window.HX.ENDLESS, out = [];
+      for (let I = -4; I <= 4; I++) for (let J = -4; J <= 4; J++) { const lm = W.landmarkOf(I, J); if (lm) out.push(lm); }
+      out.sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z)); const seen = new Set(), pick = [];
+      for (const lm of out) { if (seen.has(lm.type)) continue; seen.add(lm.type); pick.push(lm); if (pick.length >= 3) break; }
+      return pick; });
+    check('this world has landmarks near the start', near.length >= 3, near.map((l) => [l.type, Math.round(Math.hypot(l.x, l.z))]));
+    let shot = 0;
+    for (const lm of near) {
+      await goTo({ x: lm.x + 70, z: lm.z + 70 });
+      const s0 = await ev((lm) => ({ live: window.HX.LANDMARKS.live.has(lm.id), score: window.HX.RUN.score, run: window.HX.LANDMARKS.run.has(lm.id) }), lm);
+      await ev((lm) => { window.__place(lm.x + 30, lm.z); return 1; }, lm);     // (the cell's edge: its road)
+      await H.sleep(1500);
+      const s1 = await ev((lm) => { const HX = window.HX, c = HX.G.players[0].car || HX.G.players[0]; return { d: Math.round(Math.hypot(c.pos.x - lm.x, c.pos.z - lm.z)), run: HX.LANDMARKS.run.has(lm.id), score: HX.RUN.score }; }, lm);
+      check(`${lm.type}: built with its chunk, and discovered when you drive up to it (+points)`, s0.live && !s0.run && s1.run && s1.score > s0.score, { s0, s1 });
+      if (shot++ === 0) await H.shot(page, 'world-landmark-' + lm.type);
+    }
+    // windmill blades turn; a dropped chunk takes its landmark with it
+    const spin = await ev(() => new Promise((res) => { const A = window.HX.LANDMARKS.LM.anim.filter((a) => a.kind === 'spin'); if (!A.length) return res(null); const r0 = A[0].mesh.rotation.z; setTimeout(() => res(A[0].mesh.rotation.z - r0), 1000); }));
+    check('windmill blades turn (when there are windmills in view)', spin === null || Math.abs(spin) > 0.2, spin);
+    await goTo({ x: near[0].x + 2600, z: near[0].z });
+    const gone = await ev((id) => ({ live: window.HX.LANDMARKS.live.has(id), anim: window.HX.LANDMARKS.LM.anim.filter((a) => a.id === id).length }), near[0].id);
+    check('...and when its chunk goes, the landmark goes from the live list (and its moving parts with it)', !gone.live && !gone.anim, gone);
+    // the horizon: a ring of mountains round the camera, by region; in the chase view you see it
+    const hz = await ev(() => { const m = window.HX.scene.getObjectByName('endless-horizon'); if (!m) return null; const P = m.geometry.attributes.position; let max = 0, any = 0; for (let i = 0; i < P.count; i++) { const y = P.getY(i); if (y > max) max = y; if (y > 5) any++; } return { max: Math.round(max), any, vis: m.visible }; });
+    check('the horizon: mountains round the camera (hills at least 8 m), drawn', hz && hz.max > 8 && hz.any > 10 && hz.vis, hz);
+    await page.mouse.click(640, 360, { button: 'right' }); await H.sleep(2500); await H.shot(page, 'world-horizon');
+    await page.mouse.click(640, 360, { button: 'right' }); await H.sleep(1500);
+
     // every instanced mesh's colour buffer covers all the instances it can hold (three r128 sized it from the count
     // at the first colour: too short, and WebGL skipped the whole draw - the parasols were invisible, only shadows)
     const short = await ev(() => { const out = []; window.HX.scene.traverse((o) => { if (o.isInstancedMesh && o.instanceColor && o.instanceColor.count < o.instanceMatrix.count) out.push([o.instanceColor.count, o.instanceMatrix.count]); }); return out; });

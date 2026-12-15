@@ -101,9 +101,9 @@ const teleport = (page, district, road) => page.evaluate((district, road) => {
       check('9. downtown (or the city round it): the ambush and bike swarm favoured, off-road units hardly ever', (places.downtown.e.ambush || 0) > (places.forest.e.ambush || 0) && !((places.downtown.e.offroad || 0) > 0.6), places.downtown);
       check('11. forest and farmland: off-road units favoured', (places.forest.e.offroad || 0) >= 2 && (places.farm.e.offroad || 0) >= 2, { forest: places.forest, farm: places.farm });
       check('   ...industrial: the heavy hitter favoured', (places.industrial.e.heavy || 0) > (places.suburb.e.heavy || 0), { industrial: places.industrial.e.heavy, suburb: places.suburb.e.heavy });
-      const hw = await teleport(page, 'farm', 'highway') || await teleport(page, 'forest', 'highway') || await teleport(page, 'industrial', 'highway'); await H.sleep(2200);
-      const hwE = await ev(() => { const W = window.HX.WANTED; const c = W.context(); return { ctx: c.district + '/' + c.road, inter: (W.eligible(c, true).find(([e]) => e.id === 'interceptors') || [0, 0])[1] }; });
-      check('10. a highway: interceptors favoured (twice the weight)', hw && hwE.ctx.endsWith('/highway') && hwE.inter >= 4, Object.assign({ at: hw }, hwE));
+      // (the weights for a highway against a street in the same place: the loaded road graph may have no highway near)
+      const hwE = await ev(() => { const W = window.HX.WANTED, w = (road) => (W.eligible({ district: 'farm', road }, true).find(([e]) => e.id === 'interceptors') || [0, 0])[1]; return { highway: w('highway'), street: w('street') }; });
+      check('10. a highway: interceptors favoured (twice the weight)', hwE.highway >= 2 * hwE.street - 0.01 && hwE.highway >= 4, hwE);
 
       // 18/22. encounters: forced ones start, placed by the police's fair spawning; never in view
       // (the director's own encounters off meanwhile, so the forced ones are the only ones: one that came by itself

@@ -59,6 +59,10 @@ Play it in the browser: https://adam01140114.github.io/Bogo-GTA/ (solo and split
   buttes, adobe houses), snow (white ground, frosted pines, snowy roofs) or the coast (beaches with parasols and
   lifeguard towers, then the sea; roads stop at an overlook). `?world=N` plays world N every run. The world inspector
   (`HX.ENDLESS.inspect(seed)`) checks a seed without building it; tools/world.test.js runs it over 100 seeds.
+- **Landmarks** (js/landmarks.js): a lighthouse on the coast, a diner and a gas station (its pumps go up) by the desert
+  roads, windmills, an observatory in the snow, a stadium you can drive into, water towers, a cabin hidden in the
+  woods, and rare finds (a crashed flying saucer, a giant acorn). Drive up to one: "Discovered!" and points; they're
+  dots on the radar, gold once found. Far off, hazy mountain ranges follow the regions on the horizon.
 - **The wanted director** (js/wanted.js, WANTED.md) runs the escalation: a heat bar under the stars fills with time
   and with how you drive (near misses, takedowns, smashing, jumps), each level arrives with its card, a sting and
   the music stepping up (generated, in layers); encounters picked for where you are (roadworks, ambushes, bike

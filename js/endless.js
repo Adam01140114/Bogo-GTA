@@ -75,6 +75,33 @@ function biomeW(x, z){
 const seaV = (x, z) => fbm(x / 3400, z / 3400, S(42)) + vnoise(x / 520, z / 520, S(43)) * 0.05 - (1 - away(x, z)) * 0.45;
 function seaAt(x, z){ return seaV(x, z) > CLIM.sea; }
 function beachW(x, z){ const v = seaV(x, z); return v > CLIM.sea ? 1 : sstep(CLIM.sea - CLIM.beach, CLIM.sea - CLIM.beach * 0.35, v); }
+// ---------------------------------------------------------------- landmarks (js/landmarks.js builds them; WORLD.md)
+// at most one in every LMR x LMR cells, in a cell picked by the seed, its type chosen by the place round it
+const LMR = 12;
+function landmarkOf(I, J){
+  const C = E.lmc || (E.lmc = new Map()); if (E.lmcSeed !== E.seed) { C.clear(); E.lmcSeed = E.seed; }
+  const key = I + ',' + J; if (C.has(key)) return C.get(key);
+  let out = null;
+  const i = I * LMR + 2 + Math.floor(hash3(I, J, S(50)) * 8), j = J * LMR + 2 + Math.floor(hash3(J, I, S(51)) * 8);
+  const cx = (i + 0.5) * L, cz = (j + 0.5) * L, h = hash3(I * 7 + 1, J * 11 - 3, S(52)), h2 = hash3(I * 13 - 5, J * 5 + 2, S(53));
+  if (Math.hypot(cx, cz) > 380 && h < 0.62 && !wetAt(cx, cz)) {
+    const d = cellDistrict(i, j), b = biomeAt(cx, cz), B = cellRect(i, j), w = B.x1 - B.x0, dd = B.z1 - B.z0;
+    const road = !!(edgeStyle(i, j, 0) || edgeStyle(i, j + 1, 0) || edgeStyle(i, j, 1) || edgeStyle(i + 1, j, 1));
+    let seaNear = false; for (let q = 0; q < 8 && !seaNear; q++) seaNear = seaAt(cx + Math.cos(q * 0.785) * 110, cz + Math.sin(q * 0.785) * 110);
+    let type = null;
+    if (h2 < 0.05 && road) type = 'acorn';
+    else if (b === 'beach' || seaNear) type = seaNear ? 'lighthouse' : null;
+    else if (b === 'desert') type = h2 < 0.2 || !road ? 'ufo' : h2 < 0.62 ? 'diner' : 'gas';
+    else if (b === 'snow') type = d === 'forest' || d === 'farm' ? (h2 < 0.5 ? 'cabin' : 'observatory') : 'observatory';
+    else if (d === 'downtown' || d === 'city') type = w > 36 && dd > 36 ? 'stadium' : null;
+    else if (d === 'suburb' || d === 'industrial') type = h2 < 0.5 || !road ? 'waterTower' : 'gas';
+    else if (d === 'farm') type = h2 < 0.6 ? 'windmills' : 'waterTower';
+    else if (d === 'forest') type = 'cabin';
+    if (type && w > 24 && dd > 24) out = { type, id: type + '@' + I + ',' + J, i, j, x: cx, z: cz };
+  }
+  C.set(key, out); return out;
+}
+function landmarkAt(i, j){ const lm = landmarkOf(Math.floor(i / LMR), Math.floor(j / LMR)); return lm && lm.i === i && lm.j === j ? lm : null; }
 // one word for a place: sea, beach, desert, snow or temperate
 function biomeAt(x, z){
   if (seaAt(x, z)) return 'sea';
@@ -307,7 +334,8 @@ function materials(){
   const ground = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.0 });
   const water = new T.MeshStandardMaterial({ color: new T.Color(0x3c8fc4).convertSRGBToLinear(), roughness: 0.25, metalness: 0.1, transparent: true, opacity: 0.92 });
   const lamp = new T.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, toneMapped: false });
-  return { walls, solid, ground, water, lamp };
+  const beam = new T.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.2, blending: T.AdditiveBlending, depthWrite: false, side: T.DoubleSide, fog: false, toneMapped: false });
+  return { walls, solid, ground, water, lamp, beam };
 }
 
 const PAL = {
@@ -473,8 +501,18 @@ function lookBuild(ch){
   for (const m of E._mail || []) props.push(m);
   for (const m of E._pp || []) props.push(m);
   E._mail = []; E._pp = [];
-  // into the scene
+  // into the scene (a landmark's moving parts are meshes of their own: windmill blades, the lighthouse's beam)
   const meshes = [meshOf(g, E.mats.ground), meshOf(sol, E.mats.solid), meshOf(win, E.mats.walls), meshOf(wat, E.mats.water)].filter(Boolean);
+  const lms = [];
+  for (const { lm, parts } of E._lms || []) {
+    const anim = [];
+    if (parts && parts.spin) for (const s of parts.spin) { const m = meshOf(s.g, E.mats.solid); if (!m) continue; m.position.set(s.x, s.y, s.z); meshes.push(m); anim.push({ id: lm.id, kind: 'spin', speed: s.speed, mesh: m }); }
+    if (parts && parts.beam) { const m = meshOf(parts.beam.g, E.mats.beam); if (m) { m.position.set(parts.beam.x, parts.beam.y, parts.beam.z); m.visible = false; meshes.push(m); anim.push({ id: lm.id, kind: 'beam', mesh: m }); } }
+    lms.push({ lm, anim });
+  }
+  E._lms = [];
+  for (const s of E._lmSpots || []) spots.push(s);
+  E._lmSpots = [];
   for (const m of meshes) { m.name = 'endless-' + ch.ci + ',' + ch.cj; HX.scene.add(m); }
   for (const b of boxes) b.h = HX.addBox(b.x0, b.x1, b.z0, b.z1, b.y1, 0);
   const ph = [];
@@ -483,7 +521,8 @@ function lookBuild(ch){
     if (opts && opts.len > 2) { const hl = opts.len / 2, cs = Math.cos(yaw || 0), sn = Math.sin(yaw || 0); if (wetAt(x + cs * hl, z - sn * hl) || wetAt(x - cs * hl, z + sn * hl)) continue; } try { const h = HX.props.add(kind, x, z, yaw, opts); if (h) ph.push(h); } catch (e) { /* nothing */ } }
   for (const s of spots) { if (!roadAt(s.x, s.z, -1.5) || true) HX.parkSpots.push(s); }
   for (const lp of loops) E.spots.sidewalkLoops.push(lp);
-  ch.look = { meshes, boxes, spots, loops, props: ph };
+  ch.look = { meshes, boxes, spots, loops, props: ph, lms: lms.map((x) => x.lm) };
+  if (window.HeistLandmarks) for (const x of lms) window.HeistLandmarks.arrive(x.lm, x.anim, ch);
   E.stats.look++; E.built++; E.ms = E.ms * 0.9 + (performance.now() - t0) * 0.1;
 }
 // is (x, z) on one of these roads (the chunk's own, before the graph's index has them all)?
@@ -507,6 +546,17 @@ function fillCell(i, j, sol, win, boxes, loops){
   const cx = (i + 0.5) * L, cz = (j + 0.5) * L;
   if (wetAt(cx, cz)) return;
   if (E.clear && E.clear.length) for (const c of E.clear) if (i * L < c.x1 && (i + 1) * L > c.x0 && j * L < c.z1 && (j + 1) * L > c.z0) return;
+  // a landmark's cell is all its own
+  const lm = landmarkAt(i, j);
+  if (lm && window.HeistLandmarks) {
+    const B = cellRect(i, j), K = lmKit(sol, win, boxes);
+    const face = edgeStyle(i, j, 0) ? 0 : edgeStyle(i, j + 1, 0) ? Math.PI : edgeStyle(i, j, 1) ? Math.PI / 2 : edgeStyle(i + 1, j, 1) ? -Math.PI / 2 : 0;
+    let parts = null;
+    try { parts = window.HeistLandmarks.build(lm, K, { i, j, x0: B.x0, x1: B.x1, z0: B.z0, z1: B.z1, cx: (B.x0 + B.x1) / 2, cz: (B.z0 + B.z1) / 2, r, face }); }
+    catch (e) { console.warn('landmark ' + lm.id, e); }
+    (E._lms = E._lms || []).push({ lm, parts });
+    return;
+  }
   // by the sea: a beach, never buildings (the coast's edge moves through the cell)
   // (in town the buildings go right down to the beach: a waterfront; out of it the sand starts further back)
   if (beachW(cx, cz) > (d === 'farm' || d === 'forest' ? 0.35 : 0.85) || seaAt(i * L, j * L) || seaAt((i + 1) * L, (j + 1) * L) || seaAt((i + 1) * L, j * L) || seaAt(i * L, (j + 1) * L)) { beachCell(i, j, sol, boxes, r); return; }
@@ -688,6 +738,9 @@ function badlands(i, j, sol, boxes, r){
     else (E._pp = E._pp || []).push(['cactus', x, z, r(2140 + k) * TAU, { s: 0.9 + r(2150 + k) * 0.5, tint: TINTS[Math.floor(r(2160 + k) * 7)] }]);
   }
 }
+function lmKit(sol, win, boxes){
+  return { sol, win, boxes, pp: (E._pp = E._pp || []), spots: (E._lmSpots = E._lmSpots || []), box, cyl, cone, gable, blob, flat, addCol, quad, tri, GB };
+}
 function cyl(g, x, z, r, y0, y1, hex){
   const n = 8, col = hex3(hex), dk = hex3(shadeHex(hex, 0.85));
   for (let k = 0; k < n; k++) { const a0 = k / n * TAU, a1 = (k + 1) / n * TAU, p = [x + Math.cos(a0) * r, z + Math.sin(a0) * r], q = [x + Math.cos(a1) * r, z + Math.sin(a1) * r]; quad(g, [p[0], y0, p[1]], [p[0], y1, p[1]], [q[0], y1, q[1]], [q[0], y0, q[1]], k % 2 ? col : dk); tri(g, [p[0], y1, p[1]], [x, y1, z], [q[0], y1, q[1]], col); }
@@ -725,6 +778,7 @@ function parkCell(B, sol, boxes){
 }
 function lookDrop(ch){
   const lk = ch.look; if (!lk) return;
+  if (window.HeistLandmarks) for (const lm of lk.lms || []) window.HeistLandmarks.leave(lm);
   for (const m of lk.meshes) { HX.scene.remove(m); m.geometry.dispose(); }
   for (const b of lk.boxes) if (b.h) HX.removeBox(b.h);
   if (HX.props && HX.props.remove) for (const h of lk.props || []) HX.props.remove(h);
@@ -814,7 +868,7 @@ window.HeistEndless = {
     HX.coverAt = () => false;
     HX.ENDLESS = {
       E, get seed(){ return E.seed; }, setSeed(s){ reseed(s); }, urban, cellDistrict, wetAt, roadAt, latPos, edgeStyle, L, CW,
-      biomeAt, biomeW, seaAt, beachW, CLIM, inspect,
+      biomeAt, biomeW, seaAt, beachW, CLIM, inspect, landmarkAt, landmarkOf, LMR,
       districtAt: (x, z) => cellDistrict(Math.floor(x / L), Math.floor(z / L)), stream: () => stream(true),
       keepClear(rect){ (E.clear = E.clear || []).push(rect); }, cleared,
       // a good place to start: a town street near (x, z), a point on its lane and the way along it
@@ -839,6 +893,7 @@ window.HeistEndless = {
     if (HX.G && HX.G.players && HX.G.players.length) { try { stream(false); } catch (e) { if (!E.err) { E.err = 1; console.error('HeistEndless.stream', e); } } }
     try { signalsTick(); } catch (e) { /* nothing */ }
     if (E.mats) E.mats.walls.emissiveIntensity = clamp((HX.night || 0) * 1.4, 0, 1.4);
+    try { horizonTick(dt || 0); } catch (e) { if (!E.herr) { E.herr = 1; console.error('HeistEndless.horizon', e); } }
   },
   minimap(hx, x, toPx, p, R0){
     if (!E.on) return;
@@ -878,7 +933,7 @@ window.HeistEndless = {
 // and the checks every world must pass. HX.ENDLESS.inspect(seed), tools/world.test.js runs it over 100 seeds.
 function inspect(seed, R, step){
   const s0 = E.seed; E.seed = seed; R = R || 6000; step = step || 64;
-  const out = { seed, share: {}, first: {}, roads: 0, deadEnds: 0, seaRoads: 0, bridges: 0, bad: [] };
+  const out = { seed, share: {}, first: {}, roads: 0, deadEnds: 0, seaRoads: 0, bridges: 0, landmarks: {}, bad: [] };
   let n = 0;
   try {
     for (let x = -R; x <= R; x += step) for (let z = -R; z <= R; z += step) {
@@ -897,17 +952,83 @@ function inspect(seed, R, step){
       const deg = [edgeStyle(i, j, 0), edgeStyle(i, j, 1), edgeStyle(i - 1, j, 0), edgeStyle(i, j - 1, 1)].filter(Boolean).length;
       if (deg === 1) out.deadEnds++;
     }
+    // landmarks within R: how many of each, none in the water or on a road, ids unique
+    const NR = Math.ceil(R / (LMR * L)), ids = new Set();
+    for (let I = -NR; I <= NR; I++) for (let J = -NR; J <= NR; J++) {
+      const lm = landmarkOf(I, J); if (!lm || Math.hypot(lm.x, lm.z) > R) continue;
+      out.landmarks[lm.type] = (out.landmarks[lm.type] || 0) + 1;
+      if (ids.has(lm.id)) out.bad.push('duplicate landmark ' + lm.id); ids.add(lm.id);
+      if (wetAt(lm.x, lm.z)) out.bad.push('landmark in the water ' + lm.id);
+    }
     if (biomeAt(0, 0) !== 'temperate') out.bad.push('the start is not temperate');
     for (let a = 0; a < 24; a++) if (wetAt(Math.cos(a / 24 * TAU) * 700, Math.sin(a / 24 * TAU) * 700) && seaAt(Math.cos(a / 24 * TAU) * 700, Math.sin(a / 24 * TAU) * 700)) { out.bad.push('the sea within 700 m of the start'); break; }
     if (out.seaRoads) out.bad.push(out.seaRoads + ' roads into the sea');
   } finally { E.seed = s0; }
   return out;
 }
+// ---------------------------------------------------------------- the horizon: mountain ranges far off, by region
+// Two rings of silhouettes round the camera (372 then 330 m, the far one drawn first; inside the sky's 400 m), shaped and coloured by the
+// region ~1.6 km away in each direction - snowy peaks, red flat-topped mesas, green hills, nothing over the sea -
+// and hazed toward the fog's colour so they sit in the distance. The ridge line comes from noise anchored to the
+// world, so it doesn't swim as you drive; remade every 80 m (or every 2 s for the light), drawn behind the rest.
+const HZ = { N: 144, rings: [[372, 0.7, 1.25], [330, 0.52, 1]], mesh: null, at: null, t: 0 };
+const HZC = { snow: [0x6f7f96, 0xf4f8fb], desert: [0xa8603a, 0xd8945a], temperate: [0x4f6f58, 0x7a9a72] };
+// (a few degrees above the horizon at 330-372 m: snowy peaks up to ~10, mesas ~5, hills ~2.5)
+function horizonHeight(b, x, z, k){
+  const n = vnoise(x / 260, z / 260, S(60)) * 0.7 + vnoise(x / 90, z / 90, S(61)) * 0.3;
+  if (b === 'snow') return (22 + 46 * (1 - Math.abs(2 * n - 1))) * k;
+  if (b === 'desert') return (12 + 20 * Math.round(n * 3) / 3) * k;
+  if (b === 'temperate') return (5 + 12 * n) * k;
+  return 0;
+}
+// a direction's height and colours: the regions there blended by their weights (no cliff where one meets another)
+function horizonAt(x, z, k){
+  const w = biomeW(x, z), sea = beachW(x, z), land = 1 - sea, t = Math.max(0, 1 - w.desert - w.snow);
+  const h = land * (horizonHeight('temperate', x, z, k) * t + horizonHeight('desert', x, z, k) * w.desert + horizonHeight('snow', x, z, k) * w.snow);
+  const mixC = (i) => { const out = [0, 0, 0]; for (const [b, ww] of [['temperate', t], ['desert', w.desert], ['snow', w.snow]]) { const c = new T.Color(HZC[b][i]).convertSRGBToLinear(); out[0] += c.r * ww; out[1] += c.g * ww; out[2] += c.b * ww; } const sum = t + w.desert + w.snow || 1; return [out[0] / sum, out[1] / sum, out[2] / sum]; };
+  return { h, lo: mixC(0), hi: mixC(1), snow: w.snow };
+}
+function horizonTick(dt){
+  const G0 = HX.G; if (!G0 || !G0.players || !G0.players.length) return;
+  const cam = G0.players[0].cam; if (!cam) return;
+  if (!HZ.mesh) {
+    const n = HZ.N * HZ.rings.length * 6, geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.BufferAttribute(new Float32Array(n * 3), 3));
+    geo.setAttribute('color', new T.BufferAttribute(new Float32Array(n * 3), 3));
+    const mat = new T.MeshBasicMaterial({ vertexColors: true, fog: false, depthWrite: false, side: T.DoubleSide });
+    HZ.mesh = new T.Mesh(geo, mat); HZ.mesh.frustumCulled = false; HZ.mesh.renderOrder = -0.5; HZ.mesh.name = 'endless-horizon';
+    HX.scene.add(HZ.mesh);
+  }
+  // (one view only: split screen's cameras are apart, and each would want its own ring)
+  HZ.mesh.visible = !(G0.views && G0.views.length > 1);
+  HZ.mesh.position.set(cam.position.x, 0, cam.position.z);
+  HZ.t -= dt;
+  if (HZ.at && Math.hypot(cam.position.x - HZ.at.x, cam.position.z - HZ.at.z) < 80 && HZ.t > 0) return;
+  HZ.at = { x: cam.position.x, z: cam.position.z }; HZ.t = 2;
+  const P = HZ.mesh.geometry.attributes.position, C = HZ.mesh.geometry.attributes.color, fog = HX.scene.fog ? HX.scene.fog.color : new T.Color(0xc8d8e8);
+  const lin = (h) => { const c = new T.Color(h).convertSRGBToLinear(); return [c.r, c.g, c.b]; };
+  let v = 0;
+  for (const [R, haze, k] of HZ.rings) {
+    const S0 = [];
+    for (let a = 0; a <= HZ.N; a++) { const th = a / HZ.N * TAU; S0.push(horizonAt(HZ.at.x + Math.cos(th) * 1600, HZ.at.z + Math.sin(th) * 1600, k)); }
+    const white = lin(0xf4f8fb);
+    for (let a = 0; a < HZ.N; a++) {
+      const t0 = a / HZ.N * TAU, t1 = (a + 1) / HZ.N * TAU, A0 = S0[a], A1 = S0[a + 1], h0 = A0.h, h1 = A1.h;
+      const top = (A) => A.snow > 0.5 && A.h > 48 * k ? white : A.hi;
+      const mix = (c) => [c[0] + (fog.r - c[0]) * haze, c[1] + (fog.g - c[1]) * haze, c[2] + (fog.b - c[2]) * haze];
+      const p0 = [Math.cos(t0) * R, -6, Math.sin(t0) * R], p1 = [Math.cos(t1) * R, -6, Math.sin(t1) * R];
+      const q0 = [p0[0], h0, p0[2]], q1 = [p1[0], h1, p1[2]];
+      const cl = mix(A0.lo), c0 = mix(top(A0)), c1 = mix(top(A1));
+      for (const [p, c] of [[p0, cl], [p1, cl], [q1, c1], [p0, cl], [q1, c1], [q0, c0]]) { P.setXYZ(v, p[0], p[1], p[2]); C.setXYZ(v, c[0], c[1], c[2]); v++; }
+    }
+  }
+  P.needsUpdate = true; C.needsUpdate = true;
+}
 function reseed(s){
   for (const c of E.chunks.values()) { lookDrop(c); graphDrop(c); }
   E.chunks.clear(); E.lat.clear(); E.eidx.clear(); E.sig.length = 0;
   HX.roads.nodes.length = 0; HX.roads.edges.length = 0; bump();
-  E.seed = s || (Math.floor(Math.random() * 1e6) + 1);
+  E.seed = s || (Math.floor(Math.random() * 1e6) + 1); HZ.at = null;
   // a new world for a new run: what broke in the last one is forgotten (js/destruct.js)
   if (HX.DESTR && HX.DESTR.resetRun) HX.DESTR.resetRun();
 }
